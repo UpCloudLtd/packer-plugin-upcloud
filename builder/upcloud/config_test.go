@@ -636,26 +636,37 @@ func TestConfig_Prepare_LegacyStorageNameBecomesTheFirstStorage(t *testing.T) {
 	assert.Equal(t, "maxiops", c.Storage[0].Tier)
 }
 
-func TestConfig_Prepare_StorageBlocksWinOverLegacyFields(t *testing.T) {
+func TestConfig_Prepare_StorageBlocksCannotBeCombinedWithLegacyFields(t *testing.T) {
 	t.Parallel()
-	c := &upcloud.Config{}
-	raws := []interface{}{
-		map[string]interface{}{
-			"username":     "testuser",
-			"password":     "testpass",
-			"zone":         "fi-hel1",
-			"storage_uuid": "01000000-0000-4000-8000-000030060200",
-			"storage": []map[string]interface{}{
-				{"uuid": "01000000-0000-4000-8000-000030060201"},
-			},
-		},
+	for _, option := range []struct {
+		name  string
+		value interface{}
+	}{
+		{"storage_uuid", "01000000-0000-4000-8000-000030060200"},
+		{"storage_name", "ubuntu server 24.04"},
+		{"storage_size", 50},
+		{"storage_tier", "standard"},
+	} {
+		t.Run(option.name, func(t *testing.T) {
+			t.Parallel()
+			c := &upcloud.Config{}
+			raws := []interface{}{
+				map[string]interface{}{
+					"username":  "testuser",
+					"password":  "testpass",
+					"zone":      "fi-hel1",
+					option.name: option.value,
+					"storage": []map[string]interface{}{
+						{"uuid": "01000000-0000-4000-8000-000030060201"},
+					},
+				},
+			}
+
+			_, err := c.Prepare(raws...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), option.name)
+		})
 	}
-
-	_, err := c.Prepare(raws...)
-	assert.NoError(t, err)
-
-	require.Len(t, c.Storage, 1)
-	assert.Equal(t, "01000000-0000-4000-8000-000030060201", c.Storage[0].UUID)
 }
 
 func TestConfig_Prepare_StorageBlocks(t *testing.T) {
@@ -663,10 +674,9 @@ func TestConfig_Prepare_StorageBlocks(t *testing.T) {
 	c := &upcloud.Config{}
 	raws := []interface{}{
 		map[string]interface{}{
-			"username":     "testuser",
-			"password":     "testpass",
-			"zone":         "fi-hel1",
-			"storage_tier": "standard",
+			"username": "testuser",
+			"password": "testpass",
+			"zone":     "fi-hel1",
 			"storage": []map[string]interface{}{
 				{"uuid": "01000000-0000-4000-8000-000030060201", "size": 50},
 				{"uuid": "01000000-0000-4000-8000-000030060202", "tier": "archive"},
@@ -681,8 +691,7 @@ func TestConfig_Prepare_StorageBlocks(t *testing.T) {
 	require.Len(t, c.Storage, 2)
 	assert.Equal(t, "01000000-0000-4000-8000-000030060201", c.Storage[0].UUID)
 	assert.Equal(t, 50, c.Storage[0].Size)
-	// tier is inherited from 'storage_tier' when not set
-	assert.Equal(t, "standard", c.Storage[0].Tier)
+	assert.Equal(t, "maxiops", c.Storage[0].Tier)
 	assert.Equal(t, "01000000-0000-4000-8000-000030060202", c.Storage[1].UUID)
 	assert.Zero(t, c.Storage[1].Size)
 	assert.Equal(t, "archive", c.Storage[1].Tier)

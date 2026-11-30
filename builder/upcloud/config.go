@@ -103,13 +103,14 @@ type Config struct {
 	//
 	// Optionally use `storage_name` parameter to find matching storage.
 	//
-	// Deprecated: use a `storage` block instead. When no `storage` block is given, this
-	// option, `storage_size` and `storage_tier` describe the first one.
+	// Deprecated: use a `storage` block instead. Cannot be used together with `storage` blocks.
 	StorageUUID string `mapstructure:"storage_uuid"`
 
 	// The name of the storage that will be used to find the first matching storage in the list of existing templates.
 	//
 	// Note that `storage_uuid` parameter has higher priority. You should use either `storage_uuid` or `storage_name` for not strict matching (e.g "ubuntu server 24.04").
+	//
+	// Deprecated: use a `storage` block instead. Cannot be used together with `storage` blocks.
 	StorageName string `mapstructure:"storage_name"`
 
 	// The prefix to use for the generated template title. Defaults to `custom-image`.
@@ -135,7 +136,7 @@ type Config struct {
 	// The storage tier to use. Available options are `maxiops`, `archive`, and `standard`. Defaults to `maxiops`.
 	// For most production workloads, MaxIOPS is recommended for best performance.
 	//
-	// Also the default for the `tier` option of a `storage` block.
+	// Deprecated: use the `tier` option of a `storage` block instead.
 	StorageTier string `mapstructure:"storage_tier"`
 
 	// The storages to clone onto the builder server, one `storage` block per disk. Disks are
@@ -146,18 +147,19 @@ type Config struct {
 	// multi-disk server, e.g. one whose data volume lives on a separate disk.
 	//
 	// When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size` and
-	// `storage_tier` options describe the single storage to clone.
+	// `storage_tier` options describe the single storage to clone. They cannot be combined
+	// with `storage` blocks.
 	Storage []Storage `mapstructure:"storage"`
 
 	// What the build produces out of the disks of the builder server. Available options are
 	// `template` and `storage`. Defaults to `template`.
 	//
 	// A `template` is a storage of type template, ready to be used as the source of a new
-	// server, but UpCloud only lets it be cloned inside the zone it was created in. A
-	// `storage` is a detached regular storage, which can be cloned into any zone, at the cost
-	// of not being usable as a server template directly. Use `storage` when a single set of
-	// artifacts has to serve servers in several zones, instead of a per-zone template set
-	// built with `clone_zones`; the two cannot be combined.
+	// server. Templates can only be cloned within a zone. A `storage` is a detached regular
+	// storage, which can be cloned into any zone, at the cost of not being usable as a server
+	// template directly. Use `storage` when a single set of artifacts has to serve servers in
+	// several zones, instead of a per-zone template set built with `clone_zones`; the two
+	// cannot be combined.
 	//
 	// Note that `template_labels` only applies to templates.
 	ArtifactType string `mapstructure:"artifact_type"`
@@ -210,6 +212,10 @@ func (c *Config) Prepare(raws ...interface{}) ([]string, error) {
 		return nil, err
 	}
 
+	if errs := c.validateDeprecatedStorage(); errs != nil {
+		return nil, errs
+	}
+
 	c.SetDefaults()
 
 	if errs := c.validate(); errs != nil && len(errs.Errors) > 0 {
@@ -249,7 +255,7 @@ func (c *Config) SetDefaults() {
 
 	for i := range c.Storage {
 		if c.Storage[i].Tier == "" {
-			c.Storage[i].Tier = c.StorageTier
+			c.Storage[i].Tier = DefaultStorageTier
 		}
 	}
 
@@ -357,6 +363,32 @@ func (c *Config) SetEnv() error {
 	c.Password = creds.Password
 	c.Token = creds.Token
 	return nil
+}
+
+// validateDeprecatedStorage rejects configurations that mix the deprecated single-storage options
+// with 'storage' blocks. It has to run before the defaults are set, as they fill in some of the
+// deprecated options.
+func (c *Config) validateDeprecatedStorage() *packer.MultiError {
+	if len(c.Storage) == 0 {
+		return nil
+	}
+
+	var errs *packer.MultiError
+	for _, option := range []struct {
+		name string
+		set  bool
+	}{
+		{"storage_uuid", c.StorageUUID != ""},
+		{"storage_name", c.StorageName != ""},
+		{"storage_size", c.StorageSize != 0},
+		{"storage_tier", c.StorageTier != ""},
+	} {
+		if option.set {
+			errs = packer.MultiErrorAppend(errs, fmt.Errorf("deprecated '%s' cannot be used together with 'storage' blocks", option.name))
+		}
+	}
+
+	return errs
 }
 
 // validateStorage checks storage device configuration.
