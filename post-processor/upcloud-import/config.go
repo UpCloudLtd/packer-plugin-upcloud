@@ -88,7 +88,8 @@ func (c *Config) validate() *packer.MultiError {
 
 	if len(c.Zones) == 0 {
 		errs = packer.MultiErrorAppend(
-			errs, errors.New("list of zones is empty"))
+			errs, errors.New("list of zones is empty"),
+		)
 	}
 
 	if c.TemplateName == "" {

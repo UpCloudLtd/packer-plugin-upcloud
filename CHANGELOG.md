@@ -5,6 +5,10 @@ See updating [Changelog example here](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Fixed
+
+- Attempt to delete the builder server even when stopping it fails.
+
 ## [1.11.1] - 2026-11-06
 
 ### Fixed

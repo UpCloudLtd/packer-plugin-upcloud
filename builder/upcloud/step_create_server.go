@@ -204,10 +204,10 @@ func (s *StepCreateServer) Cleanup(state multistep.StateBag) {
 	// stop server
 	ui.Say(fmt.Sprintf("Stopping server %q...", serverTitle))
 
+	// Try to delete the server even if stopping failed. Delete call reports its own error.
 	err := driver.StopServer(ctx, serverUUID)
 	if err != nil {
 		ui.Error(err.Error())
-		return
 	}
 
 	// delete server
@@ -216,6 +216,5 @@ func (s *StepCreateServer) Cleanup(state multistep.StateBag) {
 	err = driver.DeleteServer(ctx, serverUUID)
 	if err != nil {
 		ui.Error(err.Error())
-		return
 	}
 }
