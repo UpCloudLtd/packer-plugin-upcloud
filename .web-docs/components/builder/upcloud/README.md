@@ -59,6 +59,8 @@ The upcloud builder is used to generate storage templates on UpCloud.
   Deprecated: use the `title` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_labels` (map[string]string) - Labels to configure for the template.
+  
+  Deprecated: use the `labels` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `storage_size` (int) - The storage size in gigabytes. Defaults to `25`.
   Changing this value is useful if you aim to build a template for larger server configurations where the preconfigured server disk is larger than 25 GB.
@@ -81,7 +83,7 @@ The upcloud builder is used to generate storage templates on UpCloud.
   multi-disk server, e.g. one whose data volume lives on a separate disk.
   
   When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size`, `storage_tier`,
-  `template_name` and `template_prefix` options describe the single storage to clone. They
+  `template_name`, `template_prefix` and `template_labels` options describe the single storage to clone. They
   cannot be combined with `storage` blocks.
 
 - `state_timeout_duration` (duration string | ex: "1h5m2s") - The amount of time to wait for resource state changes. Defaults to `20m`.
@@ -122,6 +124,9 @@ The upcloud builder is used to generate storage templates on UpCloud.
   and to `packer-build-diskN` otherwise, where `N` is the position of the storage.
   You can use this option to easily differentiate between different artifacts.
 
+- `labels` (map[string]string) - Labels to configure for the artifact created out of this disk, be it a template or a
+  storage.
+
 - `artifact` (string) - What the build produces out of this disk of the builder server. Available options are
   `template`, `storage` and `none`. Defaults to `template`.
   
@@ -132,8 +137,6 @@ The upcloud builder is used to generate storage templates on UpCloud.
   several zones, instead of a per-zone template set built with `clone_zones`, which only
   applies to disks with the `template` artifact. With `none`, nothing is created out of
   the disk, so at least one of the disks must have another artifact.
-  
-  Note that `template_labels` only applies to templates.
 
 <!-- End of code generated from the comments of the Storage struct in builder/upcloud/config.go; -->
 

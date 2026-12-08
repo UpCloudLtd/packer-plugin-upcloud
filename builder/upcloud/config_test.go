@@ -649,6 +649,7 @@ func TestConfig_Prepare_StorageBlocksCannotBeCombinedWithLegacyFields(t *testing
 		{"storage_tier", "standard"},
 		{"template_name", "my-template"},
 		{"template_prefix", "my-prefix"},
+		{"template_labels", map[string]string{"a": "b"}},
 	} {
 		t.Run(option.name, func(t *testing.T) {
 			t.Parallel()
@@ -1090,4 +1091,39 @@ func TestConfig_Prepare_LegacyTemplateTitleBecomesTheFirstStorageTitle(t *testin
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "custom-image", c.Storage[0].TitlePrefix)
+}
+
+func TestConfig_Prepare_StorageLabels(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username": "testuser",
+		"password": "testpass",
+		"zone":     "fi-hel1",
+		"storage": []map[string]interface{}{
+			{"size": 10, "labels": map[string]string{"environment": "test"}},
+			{"size": 10},
+		},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 2)
+	assert.Equal(t, map[string]string{"environment": "test"}, c.Storage[0].Labels)
+	assert.Empty(t, c.Storage[1].Labels)
+}
+
+func TestConfig_Prepare_LegacyTemplateLabelsBecomeTheFirstStorageLabels(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username":        "testuser",
+		"password":        "testpass",
+		"zone":            "fi-hel1",
+		"storage_uuid":    "01000000-0000-4000-8000-000030060200",
+		"template_labels": map[string]string{"environment": "test"},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 1)
+	assert.Equal(t, map[string]string{"environment": "test"}, c.Storage[0].Labels)
 }

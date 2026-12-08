@@ -241,12 +241,13 @@ func (*FlatNetworkInterface) HCL2Spec() map[string]hcldec.Spec {
 // FlatStorage is an auto-generated flat version of Storage.
 // Where the contents of a field with a `mapstructure:,squash` tag are bubbled up.
 type FlatStorage struct {
-	UUID        *string `mapstructure:"uuid" cty:"uuid" hcl:"uuid"`
-	Size        *int    `mapstructure:"size" cty:"size" hcl:"size"`
-	Tier        *string `mapstructure:"tier" cty:"tier" hcl:"tier"`
-	Title       *string `mapstructure:"title" cty:"title" hcl:"title"`
-	TitlePrefix *string `mapstructure:"title_prefix" cty:"title_prefix" hcl:"title_prefix"`
-	Artifact    *string `mapstructure:"artifact" cty:"artifact" hcl:"artifact"`
+	UUID        *string           `mapstructure:"uuid" cty:"uuid" hcl:"uuid"`
+	Size        *int              `mapstructure:"size" cty:"size" hcl:"size"`
+	Tier        *string           `mapstructure:"tier" cty:"tier" hcl:"tier"`
+	Title       *string           `mapstructure:"title" cty:"title" hcl:"title"`
+	TitlePrefix *string           `mapstructure:"title_prefix" cty:"title_prefix" hcl:"title_prefix"`
+	Labels      map[string]string `mapstructure:"labels" cty:"labels" hcl:"labels"`
+	Artifact    *string           `mapstructure:"artifact" cty:"artifact" hcl:"artifact"`
 }
 
 // FlatMapstructure returns a new FlatStorage.
@@ -266,6 +267,7 @@ func (*FlatStorage) HCL2Spec() map[string]hcldec.Spec {
 		"tier":         &hcldec.AttrSpec{Name: "tier", Type: cty.String, Required: false},
 		"title":        &hcldec.AttrSpec{Name: "title", Type: cty.String, Required: false},
 		"title_prefix": &hcldec.AttrSpec{Name: "title_prefix", Type: cty.String, Required: false},
+		"labels":       &hcldec.AttrSpec{Name: "labels", Type: cty.Map(cty.String), Required: false},
 		"artifact":     &hcldec.AttrSpec{Name: "artifact", Type: cty.String, Required: false},
 	}
 	return s

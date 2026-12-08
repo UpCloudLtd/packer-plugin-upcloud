@@ -24,6 +24,7 @@ type templateSource struct {
 	storageUUID string
 	title       string
 	titlePrefix string
+	labels      map[string]string
 }
 
 // Run runs the actual step.
@@ -94,6 +95,7 @@ func (s *StepCreateTemplate) createArtifacts(
 
 	for i, storage := range storages {
 		title, titlePrefix := s.titleForDisk(i, now)
+		labels := s.labelsForDisk(i)
 
 		artifact := s.artifactForDisk(i)
 		if artifact == ArtifactNone {
@@ -101,18 +103,16 @@ func (s *StepCreateTemplate) createArtifacts(
 		}
 
 		if artifact == ArtifactStorage {
-			ui.Say(fmt.Sprintf("Cloning storage %q...", storage.UUID))
-			clonedStorage, err := drv.CloneStorage(ctx, storage.UUID, s.Config.Zone, title, storage.Tier)
+			clonedStorage, err := s.createStorage(ctx, ui, drv, storage, i, title, labels)
 			if err != nil {
-				return nil, fmt.Errorf("failed to clone disk %d: %w", i+1, err)
+				return nil, err
 			}
 			regularStorages = append(regularStorages, clonedStorage)
 			titlePrefixes[clonedStorage.UUID] = titlePrefix
-			ui.Say(fmt.Sprintf("Storage %q created...", clonedStorage.UUID))
 			continue
 		}
 
-		sources = append(sources, templateSource{storageUUID: storage.UUID, title: title, titlePrefix: titlePrefix})
+		sources = append(sources, templateSource{storageUUID: storage.UUID, title: title, titlePrefix: titlePrefix, labels: labels})
 
 		for _, zone := range s.Config.CloneZones {
 			ui.Say(fmt.Sprintf("Cloning storage %q to zone %q...", storage.UUID, zone))
@@ -121,7 +121,7 @@ func (s *StepCreateTemplate) createArtifacts(
 			if err != nil {
 				return nil, fmt.Errorf("failed to clone disk %d: %w", i+1, err)
 			}
-			sources = append(sources, templateSource{storageUUID: clonedStorage.UUID, title: title, titlePrefix: titlePrefix})
+			sources = append(sources, templateSource{storageUUID: clonedStorage.UUID, title: title, titlePrefix: titlePrefix, labels: labels})
 			cleanupStorageUUID = append(cleanupStorageUUID, clonedStorage.UUID)
 		}
 	}
@@ -139,6 +139,26 @@ func (s *StepCreateTemplate) createArtifacts(
 	}, nil
 }
 
+// createStorage clones the disk at the given index into a detached regular storage in the build
+// zone, and labels it.
+func (s *StepCreateTemplate) createStorage(
+	ctx context.Context, ui packer.Ui, drv driver.Driver, disk upcloud.ServerStorageDevice, diskIndex int, title string, labels map[string]string,
+) (*upcloud.Storage, error) {
+	ui.Say(fmt.Sprintf("Cloning storage %q...", disk.UUID))
+	clonedStorage, err := drv.CloneStorage(ctx, disk.UUID, s.Config.Zone, title, disk.Tier)
+	if err != nil {
+		return nil, fmt.Errorf("failed to clone disk %d: %w", diskIndex+1, err)
+	}
+	if len(labels) > 0 {
+		clonedStorage, err = drv.SetStorageLabels(ctx, clonedStorage.UUID, labels)
+		if err != nil {
+			return nil, fmt.Errorf("failed to label storage of disk %d: %w", diskIndex+1, err)
+		}
+	}
+	ui.Say(fmt.Sprintf("Storage %q created...", clonedStorage.UUID))
+	return clonedStorage, nil
+}
+
 // createTemplates templatizes the sources, and records the prefixes of the created templates.
 func (s *StepCreateTemplate) createTemplates(
 	ctx context.Context, ui packer.Ui, drv driver.Driver, sources []templateSource, titlePrefixes map[string]string,
@@ -147,7 +167,7 @@ func (s *StepCreateTemplate) createTemplates(
 
 	for _, source := range sources {
 		ui.Say(fmt.Sprintf("Creating template for storage %q...", source.storageUUID))
-		t, err := drv.CreateTemplate(ctx, source.storageUUID, source.title, s.Config.TemplateLabels)
+		t, err := drv.CreateTemplate(ctx, source.storageUUID, source.title, source.labels)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create template %q: %w", source.title, err)
 		}
@@ -167,6 +187,14 @@ func (s *StepCreateTemplate) artifactForDisk(diskIndex int) string {
 		return s.Config.Storage[diskIndex].Artifact
 	}
 	return DefaultArtifact
+}
+
+// labelsForDisk returns the labels to give the artifact of the disk at the given index.
+func (s *StepCreateTemplate) labelsForDisk(diskIndex int) map[string]string {
+	if diskIndex < len(s.Config.Storage) {
+		return s.Config.Storage[diskIndex].Labels
+	}
+	return nil
 }
 
 // titleForDisk returns the title to give the artifact of the disk at the given index, and the

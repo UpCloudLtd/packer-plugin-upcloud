@@ -41,6 +41,8 @@ type (
 	StorageManager interface {
 		GetStorage(ctx context.Context, storageUUID, templateName string) (*upcloud.Storage, error)
 		RenameStorage(ctx context.Context, storageUUID, name string) (*upcloud.Storage, error)
+		// SetStorageLabels replaces the labels of the storage with the given ones.
+		SetStorageLabels(ctx context.Context, storageUUID string, labels map[string]string) (*upcloud.Storage, error)
 		CloneStorage(ctx context.Context, storageUUID, zone, title, tier string) (*upcloud.Storage, error)
 		CreateTemplateStorage(ctx context.Context, title, zone string, size int, tier string) (*upcloud.Storage, error)
 		ImportStorage(ctx context.Context, storageUUID, contentType string, f io.Reader) (*upcloud.StorageImportDetails, error)
@@ -198,24 +200,31 @@ func (d *driver) CreateTemplate(ctx context.Context, serverStorageUUID, template
 	}
 
 	if len(templateLabels) > 0 {
-		labels := make([]upcloud.Label, 0, len(templateLabels))
-		for k, v := range templateLabels {
-			labels = append(labels, upcloud.Label{
-				Key:   k,
-				Value: v,
-			})
-		}
-
-		response, err = d.svc.ModifyStorage(ctx, &request.ModifyStorageRequest{
-			UUID:   response.UUID,
-			Labels: &labels,
-		})
+		storage, err = d.SetStorageLabels(ctx, response.UUID, templateLabels)
 		if err != nil {
 			return nil, fmt.Errorf("error setting labels for image: %w", err)
 		}
-		storage = &response.Storage
 	}
 	return storage, nil
+}
+
+func (d *driver) SetStorageLabels(ctx context.Context, storageUUID string, storageLabels map[string]string) (*upcloud.Storage, error) {
+	labels := make([]upcloud.Label, 0, len(storageLabels))
+	for k, v := range storageLabels {
+		labels = append(labels, upcloud.Label{
+			Key:   k,
+			Value: v,
+		})
+	}
+
+	response, err := d.svc.ModifyStorage(ctx, &request.ModifyStorageRequest{
+		UUID:   storageUUID,
+		Labels: &labels,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to set labels of storage %s: %w", storageUUID, err)
+	}
+	return &response.Storage, nil
 }
 
 func (d *driver) WaitStorageOnline(ctx context.Context, storageUUID string) (*upcloud.Storage, error) {

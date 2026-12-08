@@ -33,6 +33,8 @@
   Deprecated: use the `title` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_labels` (map[string]string) - Labels to configure for the template.
+  
+  Deprecated: use the `labels` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `storage_size` (int) - The storage size in gigabytes. Defaults to `25`.
   Changing this value is useful if you aim to build a template for larger server configurations where the preconfigured server disk is larger than 25 GB.
@@ -55,7 +57,7 @@
   multi-disk server, e.g. one whose data volume lives on a separate disk.
   
   When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size`, `storage_tier`,
-  `template_name` and `template_prefix` options describe the single storage to clone. They
+  `template_name`, `template_prefix` and `template_labels` options describe the single storage to clone. They
   cannot be combined with `storage` blocks.
 
 - `state_timeout_duration` (duration string | ex: "1h5m2s") - The amount of time to wait for resource state changes. Defaults to `20m`.
