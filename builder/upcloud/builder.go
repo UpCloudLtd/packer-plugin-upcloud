@@ -102,6 +102,7 @@ func (b *Builder) Run(ctx context.Context, ui packer.Ui, hook packer.Hook) (pack
 			"template_name":         b.config.TemplateName,
 			"source_template_uuid":  state.Get("source_template_uuid"),
 			"source_template_title": state.Get("source_template_title"),
+			"title_prefixes":        state.Get("artifact_title_prefixes"),
 		},
 	}
 

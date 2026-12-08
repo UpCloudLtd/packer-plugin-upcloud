@@ -647,6 +647,8 @@ func TestConfig_Prepare_StorageBlocksCannotBeCombinedWithLegacyFields(t *testing
 		{"storage_name", "ubuntu server 24.04"},
 		{"storage_size", 50},
 		{"storage_tier", "standard"},
+		{"template_name", "my-template"},
+		{"template_prefix", "my-prefix"},
 	} {
 		t.Run(option.name, func(t *testing.T) {
 			t.Parallel()
@@ -980,4 +982,112 @@ func TestConfig_Prepare_TemplateArtifactAllowsCloneZones(t *testing.T) {
 	_, err := c.Prepare(raws...)
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"nl-ams1"}, c.CloneZones)
+}
+
+func TestConfig_Prepare_StorageTitles(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username": "testuser",
+		"password": "testpass",
+		"zone":     "fi-hel1",
+		"storage": []map[string]interface{}{
+			{"size": 10},
+			{"size": 10},
+			{"size": 10, "title": "my-data"},
+			{"size": 10, "title_prefix": "my-prefix"},
+		},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 4)
+	assert.Equal(t, "packer-build-disk1", c.Storage[0].TitlePrefix)
+	assert.Equal(t, "packer-build-disk2", c.Storage[1].TitlePrefix)
+	assert.Equal(t, "my-data", c.Storage[2].Title)
+	assert.Empty(t, c.Storage[2].TitlePrefix)
+	assert.Equal(t, "my-prefix", c.Storage[3].TitlePrefix)
+	assert.Empty(t, c.TemplatePrefix)
+
+	// the suffix is only omitted when a single storage is defined
+	c = &upcloud.Config{}
+	_, err = c.Prepare(map[string]interface{}{
+		"username": "testuser",
+		"password": "testpass",
+		"zone":     "fi-hel1",
+		"storage":  []map[string]interface{}{{"size": 10}},
+	})
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 1)
+	assert.Equal(t, "packer-build", c.Storage[0].TitlePrefix)
+}
+
+func TestConfig_Prepare_StorageTitleValidation(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		block          map[string]interface{}
+		errorSubstring string
+	}{
+		{
+			name:           "title and title_prefix",
+			block:          map[string]interface{}{"title": "a", "title_prefix": "b"},
+			errorSubstring: "storage 1: you can either use 'title_prefix' or 'title'",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			block := map[string]interface{}{"size": 10}
+			for k, v := range tt.block {
+				block[k] = v
+			}
+
+			c := &upcloud.Config{}
+			_, err := c.Prepare(map[string]interface{}{
+				"username": "testuser",
+				"password": "testpass",
+				"zone":     "fi-hel1",
+				"storage":  []map[string]interface{}{{"size": 10}, block},
+			})
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.errorSubstring)
+		})
+	}
+}
+
+func TestConfig_Prepare_LegacyTemplateTitleBecomesTheFirstStorageTitle(t *testing.T) {
+	t.Parallel()
+	prepare := func(option, value string) *upcloud.Config {
+		c := &upcloud.Config{}
+		_, err := c.Prepare(map[string]interface{}{
+			"username":     "testuser",
+			"password":     "testpass",
+			"zone":         "fi-hel1",
+			"storage_uuid": "01000000-0000-4000-8000-000030060200",
+			option:         value,
+		})
+		require.NoError(t, err)
+		require.Len(t, c.Storage, 1)
+		return c
+	}
+
+	c := prepare("template_name", "my-template")
+	assert.Equal(t, "my-template", c.Storage[0].Title)
+	assert.Empty(t, c.Storage[0].TitlePrefix)
+
+	c = prepare("template_prefix", "my-prefix")
+	assert.Empty(t, c.Storage[0].Title)
+	assert.Equal(t, "my-prefix", c.Storage[0].TitlePrefix)
+
+	c = &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username":     "testuser",
+		"password":     "testpass",
+		"zone":         "fi-hel1",
+		"storage_uuid": "01000000-0000-4000-8000-000030060200",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "custom-image", c.Storage[0].TitlePrefix)
 }

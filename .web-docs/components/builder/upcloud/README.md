@@ -48,11 +48,15 @@ The upcloud builder is used to generate storage templates on UpCloud.
 
 - `template_prefix` (string) - The prefix to use for the generated template title. Defaults to `custom-image`.
   You can use this option to easily differentiate between different templates.
+  
+  Deprecated: use the `title_prefix` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_name` (string) - Similarly to `template_prefix`, but this will allow you to set the full template name and not just the prefix.
   Defaults to an empty string, meaning the name will be the storage title.
   You can use this option to easily differentiate between different templates.
   It cannot be used in conjunction with the prefix setting.
+  
+  Deprecated: use the `title` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_labels` (map[string]string) - Labels to configure for the template.
 
@@ -76,9 +80,9 @@ The upcloud builder is used to generate storage templates on UpCloud.
   many artifacts the build produces. Use several blocks to build artifacts for a
   multi-disk server, e.g. one whose data volume lives on a separate disk.
   
-  When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size` and
-  `storage_tier` options describe the single storage to clone. They cannot be combined
-  with `storage` blocks.
+  When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size`, `storage_tier`,
+  `template_name` and `template_prefix` options describe the single storage to clone. They
+  cannot be combined with `storage` blocks.
 
 - `state_timeout_duration` (duration string | ex: "1h5m2s") - The amount of time to wait for resource state changes. Defaults to `20m`.
 
@@ -109,6 +113,14 @@ The upcloud builder is used to generate storage templates on UpCloud.
 
 - `tier` (string) - The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
   Defaults to `maxiops`.
+
+- `title` (string) - The title to give the artifact created out of this disk. It cannot be used in conjunction
+  with `title_prefix`.
+
+- `title_prefix` (string) - The prefix to use for the title of the artifact created out of this disk. The title will be
+  the prefix followed by a timestamp. Defaults to `packer-build` when a single storage is defined,
+  and to `packer-build-diskN` otherwise, where `N` is the position of the storage.
+  You can use this option to easily differentiate between different artifacts.
 
 - `artifact` (string) - What the build produces out of this disk of the builder server. Available options are
   `template`, `storage` and `none`. Defaults to `template`.
@@ -461,16 +473,16 @@ variable "password" {
 }
 
 source "upcloud" "test" {
-  username        = "${var.username}"
-  password        = "${var.password}"
-  zone            = "uk-lon1"
-  template_prefix = "ubuntu-multizone"
+  username = "${var.username}"
+  password = "${var.password}"
+  zone     = "uk-lon1"
 
   # Produce a detached regular storage instead of a template, so that the same artifact can be
   # cloned into servers in any zone.
   storage {
-    uuid     = "01000000-0000-4000-8000-000030060200"
-    artifact = "storage"
+    uuid         = "01000000-0000-4000-8000-000030060200"
+    title_prefix = "ubuntu-multizone"
+    artifact     = "storage"
   }
 }
 
@@ -491,7 +503,8 @@ build {
 This template uses one `storage` block per disk to attach a second, empty disk to the builder
 server. Omit `uuid` and specify `size` to create an empty disk rather than clone an existing one.
 By default a template is created for every disk, so the build produces one template per disk; use
-the `artifact` option of a `storage` block to change that. Note that a storage template can only be
+the `artifact` option of a `storage` block to change that. Use the `title` or `title_prefix` option
+to set the title of the artifact. Note that a storage template can only be
 cloned within the zone it was created in.
 ```hcl
 packer {
@@ -517,21 +530,22 @@ variable "password" {
 }
 
 source "upcloud" "test" {
-  username        = "${var.username}"
-  password        = "${var.password}"
-  zone            = "nl-ams1"
-  template_prefix = "multi-disk-server"
+  username = "${var.username}"
+  password = "${var.password}"
+  zone     = "nl-ams1"
 
-  # The server boots from the first storage.
+  # The server boots from the first storage. The build produces a template of it, titled
+  # "multi-disk-server-<timestamp>".
   storage {
-    uuid = "01000000-0000-4000-8000-000000000000"
-    size = 25
+    uuid         = "01000000-0000-4000-8000-000000000000"
+    size         = 25
+    title_prefix = "multi-disk-server"
   }
 
-  # A second, empty 50 GB disk. The build produces one
-  # template per disk: "multi-disk-server-<timestamp>" and "multi-disk-server-<timestamp>-disk2".
+  # A second, empty 50 GB disk. A template titled "multi-disk-server-data" is created of it, too.
   storage {
-    size = 50
+    size  = 50
+    title = "multi-disk-server-data"
   }
 }
 

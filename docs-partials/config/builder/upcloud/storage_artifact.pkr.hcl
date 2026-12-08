@@ -21,16 +21,16 @@ variable "password" {
 }
 
 source "upcloud" "test" {
-  username        = "${var.username}"
-  password        = "${var.password}"
-  zone            = "uk-lon1"
-  template_prefix = "ubuntu-multizone"
+  username = "${var.username}"
+  password = "${var.password}"
+  zone     = "uk-lon1"
 
   # Produce a detached regular storage instead of a template, so that the same artifact can be
   # cloned into servers in any zone.
   storage {
-    uuid     = "01000000-0000-4000-8000-000030060200"
-    artifact = "storage"
+    uuid         = "01000000-0000-4000-8000-000030060200"
+    title_prefix = "ubuntu-multizone"
+    artifact     = "storage"
   }
 }
 

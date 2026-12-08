@@ -23,6 +23,7 @@ type InterfaceType string
 
 const (
 	DefaultTemplatePrefix                 = "custom-image"
+	DefaultTitlePrefix                    = "packer-build"
 	DefaultSSHUsername                    = "root"
 	DefaultCommunicator                   = "ssh"
 	DefaultStorageSize                    = 25
@@ -68,6 +69,16 @@ type Storage struct {
 	// The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
 	// Defaults to `maxiops`.
 	Tier string `mapstructure:"tier"`
+
+	// The title to give the artifact created out of this disk. It cannot be used in conjunction
+	// with `title_prefix`.
+	Title string `mapstructure:"title"`
+
+	// The prefix to use for the title of the artifact created out of this disk. The title will be
+	// the prefix followed by a timestamp. Defaults to `packer-build` when a single storage is defined,
+	// and to `packer-build-diskN` otherwise, where `N` is the position of the storage.
+	// You can use this option to easily differentiate between different artifacts.
+	TitlePrefix string `mapstructure:"title_prefix"`
 
 	// What the build produces out of this disk of the builder server. Available options are
 	// `template`, `storage` and `none`. Defaults to `template`.
@@ -130,12 +141,16 @@ type Config struct {
 
 	// The prefix to use for the generated template title. Defaults to `custom-image`.
 	// You can use this option to easily differentiate between different templates.
+	//
+	// Deprecated: use the `title_prefix` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 	TemplatePrefix string `mapstructure:"template_prefix"`
 
 	// Similarly to `template_prefix`, but this will allow you to set the full template name and not just the prefix.
 	// Defaults to an empty string, meaning the name will be the storage title.
 	// You can use this option to easily differentiate between different templates.
 	// It cannot be used in conjunction with the prefix setting.
+	//
+	// Deprecated: use the `title` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 	TemplateName string `mapstructure:"template_name"`
 
 	// Labels to configure for the template.
@@ -163,9 +178,9 @@ type Config struct {
 	// many artifacts the build produces. Use several blocks to build artifacts for a
 	// multi-disk server, e.g. one whose data volume lives on a separate disk.
 	//
-	// When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size` and
-	// `storage_tier` options describe the single storage to clone. They cannot be combined
-	// with `storage` blocks.
+	// When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size`, `storage_tier`,
+	// `template_name` and `template_prefix` options describe the single storage to clone. They
+	// cannot be combined with `storage` blocks.
 	Storage []Storage `mapstructure:"storage"`
 
 	// The amount of time to wait for resource state changes. Defaults to `20m`.
@@ -188,6 +203,9 @@ type Config struct {
 
 	// Path to SSH Public Key that will be used for provisioning.
 	SSHPublicKeyPath string `mapstructure:"ssh_public_key_path"`
+
+	// legacyStorage is set when the storage was built from the deprecated single-storage options
+	legacyStorage bool
 
 	ctx interpolate.Context
 }
@@ -233,7 +251,8 @@ func (c *Config) Prepare(raws ...interface{}) ([]string, error) {
 
 // setDefaults sets default values for configuration fields.
 func (c *Config) SetDefaults() {
-	if c.TemplatePrefix == "" && len(c.TemplateName) == 0 {
+	// the deprecated template title options are used as the defaults of the single storage only
+	if len(c.Storage) == 0 && c.TemplatePrefix == "" && len(c.TemplateName) == 0 {
 		c.TemplatePrefix = DefaultTemplatePrefix
 	}
 
@@ -248,16 +267,22 @@ func (c *Config) SetDefaults() {
 	// Deprecated single-storage configuration: it describes the disk the server boots from, so
 	// it becomes the first storage. Kept so that existing templates keep working unchanged.
 	if len(c.Storage) == 0 && (c.StorageUUID != "" || c.StorageName != "") {
+		c.legacyStorage = true
 		c.Storage = []Storage{{
-			UUID: c.StorageUUID,
-			Size: c.StorageSize,
-			Tier: c.StorageTier,
+			UUID:        c.StorageUUID,
+			Size:        c.StorageSize,
+			Tier:        c.StorageTier,
+			Title:       c.TemplateName,
+			TitlePrefix: c.TemplatePrefix,
 		}}
 	}
 
 	for i := range c.Storage {
 		if c.Storage[i].Tier == "" {
 			c.Storage[i].Tier = DefaultStorageTier
+		}
+		if c.Storage[i].Title == "" && c.Storage[i].TitlePrefix == "" {
+			c.Storage[i].TitlePrefix = defaultTitlePrefix(i, len(c.Storage))
 		}
 		if c.Storage[i].Artifact == "" {
 			c.Storage[i].Artifact = DefaultArtifact
@@ -275,6 +300,18 @@ func (c *Config) SetDefaults() {
 	if c.Comm.Type == "ssh" && c.Comm.SSHUsername == "" {
 		c.Comm.SSHUsername = DefaultSSHUsername
 	}
+}
+
+// defaultTitlePrefix returns the default title prefix of the storage at the given index. It is
+// only used with 'storage' blocks; the deprecated single-storage options default to
+// DefaultTemplatePrefix. Unless
+// there is only one storage, the prefix gets a "-diskN" suffix, since artifacts created from the
+// same server would otherwise be indistinguishable.
+func defaultTitlePrefix(index, storageCount int) string {
+	if storageCount == 1 {
+		return DefaultTitlePrefix
+	}
+	return fmt.Sprintf("%s-disk%d", DefaultTitlePrefix, index+1)
 }
 
 // validate validates the configuration and returns any errors.
@@ -376,6 +413,8 @@ func (c *Config) validateDeprecatedStorage() *packer.MultiError {
 		{"storage_name", c.StorageName != ""},
 		{"storage_size", c.StorageSize != 0},
 		{"storage_tier", c.StorageTier != ""},
+		{"template_name", c.TemplateName != ""},
+		{"template_prefix", c.TemplatePrefix != ""},
 	} {
 		if option.set {
 			errs = packer.MultiErrorAppend(errs, fmt.Errorf("deprecated '%s' cannot be used together with 'storage' blocks", option.name))
@@ -395,6 +434,17 @@ func (c *Config) hasArtifact(artifact string) bool {
 	return false
 }
 
+// validateStorageTitle checks the title configuration of a storage.
+func validateStorageTitle(index int, storage Storage) *packer.MultiError {
+	var errs *packer.MultiError
+
+	if storage.Title != "" && storage.TitlePrefix != "" {
+		errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: you can either use 'title_prefix' or 'title'", index))
+	}
+
+	return errs
+}
+
 // validateStorage checks storage device configuration.
 func (c *Config) validateStorage() *packer.MultiError {
 	var errs *packer.MultiError
@@ -411,6 +461,11 @@ func (c *Config) validateStorage() *packer.MultiError {
 
 		if storage.Size < 0 {
 			errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: 'size' must not be negative", i))
+		}
+
+		// the deprecated options that the storage was built from are validated as such
+		if titleErrs := validateStorageTitle(i, storage); !c.legacyStorage && titleErrs != nil {
+			errs = packer.MultiErrorAppend(errs, titleErrs.Errors...)
 		}
 
 		switch storage.Artifact {

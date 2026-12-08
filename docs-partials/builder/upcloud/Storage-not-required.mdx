@@ -8,6 +8,14 @@
 - `tier` (string) - The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
   Defaults to `maxiops`.
 
+- `title` (string) - The title to give the artifact created out of this disk. It cannot be used in conjunction
+  with `title_prefix`.
+
+- `title_prefix` (string) - The prefix to use for the title of the artifact created out of this disk. The title will be
+  the prefix followed by a timestamp. Defaults to `packer-build` when a single storage is defined,
+  and to `packer-build-diskN` otherwise, where `N` is the position of the storage.
+  You can use this option to easily differentiate between different artifacts.
+
 - `artifact` (string) - What the build produces out of this disk of the builder server. Available options are
   `template`, `storage` and `none`. Defaults to `template`.
   

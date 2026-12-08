@@ -93,7 +93,8 @@ applies to the disks that produce templates.
 This template uses one `storage` block per disk to attach a second, empty disk to the builder
 server. Omit `uuid` and specify `size` to create an empty disk rather than clone an existing one.
 By default a template is created for every disk, so the build produces one template per disk; use
-the `artifact` option of a `storage` block to change that. Note that a storage template can only be
+the `artifact` option of a `storage` block to change that. Use the `title` or `title_prefix` option
+to set the title of the artifact. Note that a storage template can only be
 cloned within the zone it was created in.
 ```hcl
 @include 'config/builder/upcloud/storage.pkr.hcl'

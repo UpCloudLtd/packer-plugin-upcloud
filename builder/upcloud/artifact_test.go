@@ -130,3 +130,24 @@ func TestArtifact_String_MixedArtifacts(t *testing.T) {
 	assert.Equal(t, expected, a.String())
 	assert.Equal(t, "template-1,template-2,storage-1", a.Id())
 }
+
+func TestArtifact_Metadata_TitlePrefixes(t *testing.T) {
+	t.Parallel()
+	a := &Artifact{
+		Templates: []*upcloud.Storage{
+			{UUID: "uuid-1", Title: "my-prefix-20260101-120000"},
+			{UUID: "uuid-2", Title: "my-title"},
+		},
+		config: &Config{},
+		StateData: map[string]interface{}{
+			"title_prefixes": map[string]string{"uuid-1": "my-prefix", "uuid-2": ""},
+		},
+	}
+
+	got, ok := a.State(image.ArtifactStateURI).([]*image.Image)
+	if !ok {
+		t.Fatalf("Expected []*image.Image, got %T", a.State(image.ArtifactStateURI))
+	}
+	assert.Equal(t, "my-prefix", got[0].Labels["name_prefix"])
+	assert.Empty(t, got[1].Labels["name_prefix"])
+}
