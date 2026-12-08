@@ -17,8 +17,8 @@ type Artifact struct {
 	config *Config
 	driver driver.Driver
 
-	// Templates holds what the build produced: storage templates, or detached regular
-	// storages when 'artifact_type' is 'storage'.
+	// Templates holds what the build produced: storage templates and detached regular storages,
+	// depending on the 'artifact' of each configured storage.
 	Templates []*upcloud.Storage
 
 	// StateData should store data such as GeneratedData
@@ -35,18 +35,37 @@ func (a *Artifact) Files() []string {
 }
 
 func (a *Artifact) Id() string { //nolint:revive // method is required by packer-plugin-sdk
-	result := make([]string, 0, len(a.Templates))
-	for _, t := range a.Templates {
-		result = append(result, t.UUID)
-	}
-	return strings.Join(result, ",")
+	return joinUUIDs(a.Templates)
 }
 
+// String describes the created storage templates and detached regular storages separately, since
+// one build can produce both.
 func (a *Artifact) String() string {
-	if a.config != nil && a.config.ArtifactType == ArtifactTypeStorage {
-		return fmt.Sprintf("Storage created, UUID: %s", a.Id())
+	var templates, storages []*upcloud.Storage
+	for _, t := range a.Templates {
+		if t.Type == upcloud.StorageTypeNormal {
+			storages = append(storages, t)
+		} else {
+			templates = append(templates, t)
+		}
 	}
-	return fmt.Sprintf("Storage template created, UUID: %s", a.Id())
+
+	var descriptions []string
+	if len(templates) > 0 || len(storages) == 0 {
+		descriptions = append(descriptions, "Storage template created, UUID: "+joinUUIDs(templates))
+	}
+	if len(storages) > 0 {
+		descriptions = append(descriptions, "Storage created, UUID: "+joinUUIDs(storages))
+	}
+	return strings.Join(descriptions, "; ")
+}
+
+func joinUUIDs(storages []*upcloud.Storage) string {
+	result := make([]string, 0, len(storages))
+	for _, s := range storages {
+		result = append(result, s.UUID)
+	}
+	return strings.Join(result, ",")
 }
 
 func (a *Artifact) State(name string) interface{} {

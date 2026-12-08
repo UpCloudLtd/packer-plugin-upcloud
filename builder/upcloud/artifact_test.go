@@ -106,12 +106,27 @@ func TestArtifact_String_StorageArtifact(t *testing.T) {
 	expected := `Storage created, UUID: some-uuid`
 
 	a := &Artifact{
-		Templates: []*upcloud.Storage{{UUID: "some-uuid"}},
-		config:    &Config{ArtifactType: ArtifactTypeStorage},
+		Templates: []*upcloud.Storage{{UUID: "some-uuid", Type: upcloud.StorageTypeNormal}},
 	}
 	result := a.String()
 
 	if result != expected {
 		t.Errorf("Expected: %q, got: %q", expected, result)
 	}
+}
+
+func TestArtifact_String_MixedArtifacts(t *testing.T) {
+	t.Parallel()
+	expected := `Storage template created, UUID: template-1,template-2; Storage created, UUID: storage-1`
+
+	a := &Artifact{
+		Templates: []*upcloud.Storage{
+			{UUID: "template-1", Type: upcloud.StorageTypeTemplate},
+			{UUID: "template-2", Type: upcloud.StorageTypeTemplate},
+			{UUID: "storage-1", Type: upcloud.StorageTypeNormal},
+		},
+	}
+
+	assert.Equal(t, expected, a.String())
+	assert.Equal(t, "template-1,template-2,storage-1", a.Id())
 }

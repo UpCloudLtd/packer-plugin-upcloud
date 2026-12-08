@@ -72,31 +72,21 @@ The upcloud builder is used to generate storage templates on UpCloud.
   from. An empty boot disk has no operating system and cannot normally be used to connect
   to the server.
   
-  A template is created for every disk of the builder server, so this also controls how
-  many templates the build produces. Use several blocks to build templates for a
+  An artifact is created for every disk of the builder server, so this also controls how
+  many artifacts the build produces. Use several blocks to build artifacts for a
   multi-disk server, e.g. one whose data volume lives on a separate disk.
   
   When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size` and
   `storage_tier` options describe the single storage to clone. They cannot be combined
   with `storage` blocks.
 
-- `artifact_type` (string) - What the build produces out of the disks of the builder server. Available options are
-  `template` and `storage`. Defaults to `template`.
-  
-  A `template` is a storage of type template, ready to be used as the source of a new
-  server. Templates can only be cloned within a zone. A `storage` is a detached regular
-  storage, which can be cloned into any zone, at the cost of not being usable as a server
-  template directly. Use `storage` when a single set of artifacts has to serve servers in
-  several zones, instead of a per-zone template set built with `clone_zones`; the two
-  cannot be combined.
-  
-  Note that `template_labels` only applies to templates.
-
 - `state_timeout_duration` (duration string | ex: "1h5m2s") - The amount of time to wait for resource state changes. Defaults to `20m`.
 
 - `boot_wait` (duration string | ex: "1h5m2s") - The amount of time to wait after booting the server. Defaults to '0s'
 
-- `clone_zones` ([]string) - The array of extra zones (locations) where created templates should be cloned.
+- `clone_zones` ([]string) - The array of extra zones (locations) where created templates should be cloned. Only applies
+  to the storages with the `template` artifact.
+  
   Note that default `state_timeout_duration` is not enough for cloning, better to increase a value depending on storage size.
 
 - `network_interfaces` ([]NetworkInterface) - The array of network interfaces to request during the creation of the server for building the packer image.
@@ -119,6 +109,19 @@ The upcloud builder is used to generate storage templates on UpCloud.
 
 - `tier` (string) - The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
   Defaults to `maxiops`.
+
+- `artifact` (string) - What the build produces out of this disk of the builder server. Available options are
+  `template`, `storage` and `none`. Defaults to `template`.
+  
+  A `template` is a storage of type template, ready to be used as the source of a new
+  server. Templates can only be cloned within a zone. A `storage` is a detached regular
+  storage, which can be cloned into any zone, at the cost of not being usable as a server
+  template directly. Use `storage` when a single set of artifacts has to serve servers in
+  several zones, instead of a per-zone template set built with `clone_zones`, which only
+  applies to disks with the `template` artifact. With `none`, nothing is created out of
+  the disk, so at least one of the disks must have another artifact.
+  
+  Note that `template_labels` only applies to templates.
 
 <!-- End of code generated from the comments of the Storage struct in builder/upcloud/config.go; -->
 
@@ -428,11 +431,12 @@ build {
 ```
 
 #### Storage artifacts instead of templates
-By default the build produces storage templates, which can only be cloned inside the zone they
-were created in. Setting `artifact_type = "storage"` produces detached regular storages instead:
-those can be cloned into any zone, at the cost of not being usable as a server template directly.
-Use it when a single set of artifacts has to serve servers in several zones, as an alternative to
-building a per-zone template set with `clone_zones`; the two options cannot be combined.
+By default the build produces a storage template of every disk, which can only be cloned inside the
+zone it was created in. Setting `artifact = "storage"` in a `storage` block produces a detached
+regular storage of that disk instead: it can be cloned into any zone, at the cost of not being
+usable as a server template directly. Use it when a single set of artifacts has to serve servers in
+several zones, as an alternative to building a per-zone template set with `clone_zones`, which only
+applies to the disks that produce templates.
 ```hcl
 packer {
   required_plugins {
@@ -457,15 +461,17 @@ variable "password" {
 }
 
 source "upcloud" "test" {
-  username      = "${var.username}"
-  password      = "${var.password}"
-  zone          = "uk-lon1"
-  storage_name  = "ubuntu server 24.04"
-  template_name = "ubuntu-multizone"
+  username        = "${var.username}"
+  password        = "${var.password}"
+  zone            = "uk-lon1"
+  template_prefix = "ubuntu-multizone"
 
-  # Produce detached regular storages instead of templates, so that the same artifacts can be
+  # Produce a detached regular storage instead of a template, so that the same artifact can be
   # cloned into servers in any zone.
-  artifact_type = "storage"
+  storage {
+    uuid     = "01000000-0000-4000-8000-000030060200"
+    artifact = "storage"
+  }
 }
 
 build {
@@ -484,8 +490,9 @@ build {
 #### Multiple storage devices
 This template uses one `storage` block per disk to attach a second, empty disk to the builder
 server. Omit `uuid` and specify `size` to create an empty disk rather than clone an existing one.
-A template is created for every disk, so the build produces one template per disk. Note that a
-storage template can only be cloned within the zone it was created in.
+By default a template is created for every disk, so the build produces one template per disk; use
+the `artifact` option of a `storage` block to change that. Note that a storage template can only be
+cloned within the zone it was created in.
 ```hcl
 packer {
   required_plugins {

@@ -1,21 +1,22 @@
 //go:build !integration
 
-package driver
+package driver_test
 
 import (
 	"testing"
 
-	"github.com/UpCloudLtd/upcloud-go-api/v8/upcloud/request"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/UpCloudLtd/packer-plugin-upcloud/internal/driver"
+	"github.com/UpCloudLtd/upcloud-go-api/v8/upcloud/request"
 )
 
-func TestPrepareCreateRequestStorageActions(t *testing.T) {
+func TestPrepareCreateRequest_StorageActions(t *testing.T) {
 	t.Parallel()
 
-	d := &driver{config: &DriverConfig{}}
-	result := d.prepareCreateRequest(&ServerOpts{
-		Storage: []StorageDevice{
+	result := driver.PrepareCreateRequest(&driver.ServerOpts{
+		Storage: []driver.StorageDevice{
 			{UUID: "source-uuid", Size: 25, Tier: "maxiops"},
 			{Size: 10, Tier: "standard"},
 		},
