@@ -243,7 +243,7 @@ func (*FlatNetworkInterface) HCL2Spec() map[string]hcldec.Spec {
 // FlatStorage is an auto-generated flat version of Storage.
 // Where the contents of a field with a `mapstructure:,squash` tag are bubbled up.
 type FlatStorage struct {
-	UUID *string `mapstructure:"uuid" required:"true" cty:"uuid" hcl:"uuid"`
+	UUID *string `mapstructure:"uuid" cty:"uuid" hcl:"uuid"`
 	Size *int    `mapstructure:"size" cty:"size" hcl:"size"`
 	Tier *string `mapstructure:"tier" cty:"tier" hcl:"tier"`
 }

@@ -73,12 +73,15 @@ func (s *StepCreateServer) validateState(state multistep.StateBag) (packer.Ui, d
 	return ui, drv, sshKeyPublic, nil
 }
 
-// getStorage retrieves the storage the server boots from, which is the first configured one.
+// getStorage retrieves the source of the first configured storage, if it has one.
 // It is resolved through the API so that the deprecated 'storage_name' lookup keeps working and
 // so that its title is available for the template metadata.
 func (s *StepCreateServer) getStorage(ctx context.Context, ui packer.Ui, drv driver.Driver) (*upcloud.Storage, error) {
-	ui.Say("Getting storage...")
 	bootStorage := s.Config.Storage[0]
+	if bootStorage.UUID == "" && s.Config.StorageName == "" {
+		return nil, nil
+	}
+	ui.Say("Getting storage...")
 	storage, err := drv.GetStorage(ctx, bootStorage.UUID, s.Config.StorageName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get storage (UUID: %s, Name: %s): %w", bootStorage.UUID, s.Config.StorageName, err)
@@ -88,7 +91,13 @@ func (s *StepCreateServer) getStorage(ctx context.Context, ui packer.Ui, drv dri
 
 // createServer creates the server with the specified configuration.
 func (s *StepCreateServer) createServer(ctx context.Context, ui packer.Ui, drv driver.Driver, storage *upcloud.Storage, sshKeyPublic string) (*upcloud.ServerDetails, error) {
-	ui.Say(fmt.Sprintf("Creating server based on storage %q...", storage.Title))
+	var bootUUID string
+	if storage != nil {
+		bootUUID = storage.UUID
+		ui.Say(fmt.Sprintf("Creating server based on storage %q...", storage.Title))
+	} else {
+		ui.Say("Creating server with an empty boot storage...")
+	}
 
 	networking := defaultNetworking()
 	if len(s.Config.NetworkInterfaces) > 0 {
@@ -100,7 +109,7 @@ func (s *StepCreateServer) createServer(ctx context.Context, ui packer.Ui, drv d
 		Zone:         s.Config.Zone,
 		SSHPublicKey: sshKeyPublic,
 		Networking:   networking,
-		Storage:      convertStorage(s.Config.Storage, storage.UUID),
+		Storage:      convertStorage(s.Config.Storage, bootUUID),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create server in zone %s: %w", s.Config.Zone, err)
@@ -151,8 +160,10 @@ func (s *StepCreateServer) selectDefaultIPAddress(ui packer.Ui, response *upclou
 
 // populateState populates the state bag with server and storage information.
 func (s *StepCreateServer) populateState(state multistep.StateBag, storage *upcloud.Storage, response *upcloud.ServerDetails, addr *IPAddress) {
-	state.Put("source_template_uuid", storage.UUID)
-	state.Put("source_template_title", storage.Title)
+	if storage != nil {
+		state.Put("source_template_uuid", storage.UUID)
+		state.Put("source_template_title", storage.Title)
+	}
 	state.Put("server_ip_address", addr)
 	state.Put("server_uuid", response.UUID)
 	state.Put("server_title", response.Title)

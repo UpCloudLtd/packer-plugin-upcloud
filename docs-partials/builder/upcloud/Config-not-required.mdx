@@ -41,8 +41,10 @@
   
   Deprecated: use the `tier` option of a `storage` block instead.
 
-- `storage` ([]Storage) - The storages to clone onto the builder server, one `storage` block per disk. Disks are
-  attached in the order given, so the first block is the disk the server boots from.
+- `storage` ([]Storage) - The storages to create or clone onto the builder server, one `storage` block per disk.
+  Disks are attached in the order given, so the first block is the disk the server boots
+  from. An empty boot disk has no operating system and cannot normally be used to connect
+  to the server.
   
   A template is created for every disk of the builder server, so this also controls how
   many templates the build produces. Use several blocks to build templates for a

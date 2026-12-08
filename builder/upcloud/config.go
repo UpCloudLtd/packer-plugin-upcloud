@@ -55,13 +55,13 @@ type NetworkInterface struct {
 	Network string `mapstructure:"network,omitempty"`
 }
 
-// Storage describes a storage device to clone onto the builder server.
+// Storage describes a storage device to create or clone onto the builder server.
 type Storage struct {
-	// The UUID of the storage you want to clone.
-	UUID string `mapstructure:"uuid" required:"true"`
+	// The UUID of the storage you want to clone. Omit it to create an empty storage.
+	UUID string `mapstructure:"uuid"`
 
-	// The storage size in gigabytes. Defaults to the size of the source storage.
-	// Note that a cloned storage can only be grown, never shrunk.
+	// The storage size in gigabytes. Required for an empty storage; otherwise defaults to
+	// the size of the source storage. A cloned storage can only be grown, never shrunk.
 	Size int `mapstructure:"size"`
 
 	// The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
@@ -139,8 +139,10 @@ type Config struct {
 	// Deprecated: use the `tier` option of a `storage` block instead.
 	StorageTier string `mapstructure:"storage_tier"`
 
-	// The storages to clone onto the builder server, one `storage` block per disk. Disks are
-	// attached in the order given, so the first block is the disk the server boots from.
+	// The storages to create or clone onto the builder server, one `storage` block per disk.
+	// Disks are attached in the order given, so the first block is the disk the server boots
+	// from. An empty boot disk has no operating system and cannot normally be used to connect
+	// to the server.
 	//
 	// A template is created for every disk of the builder server, so this also controls how
 	// many templates the build produces. Use several blocks to build templates for a
@@ -396,17 +398,12 @@ func (c *Config) validateStorage() *packer.MultiError {
 	var errs *packer.MultiError
 
 	for i, storage := range c.Storage {
-		if storage.UUID == "" {
-			// the deprecated 'storage_name' lookup resolves the first storage at build time
-			if i == 0 && c.StorageName != "" {
-				continue
+		if storage.UUID != "" {
+			if _, err := uuid.Parse(storage.UUID); err != nil {
+				errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: invalid storage UUID '%s'", i, storage.UUID))
 			}
-			errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: 'uuid' must be specified", i))
-			continue
-		}
-
-		if _, err := uuid.Parse(storage.UUID); err != nil {
-			errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: invalid storage UUID '%s'", i, storage.UUID))
+		} else if storage.Size == 0 {
+			errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: 'size' must be specified for an empty storage", i))
 		}
 
 		if storage.Size < 0 {

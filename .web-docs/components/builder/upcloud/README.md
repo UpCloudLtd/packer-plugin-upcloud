@@ -11,10 +11,6 @@ The upcloud builder is used to generate storage templates on UpCloud.
 
 - `zone` (string) - The zone in which the server and template should be created (e.g. nl-ams1).
 
-- `storage_uuid` (string) - The UUID of the storage you want to use as a template when creating the server.
-  
-  Optionally use `storage_name` parameter to find matching storage
-
 <!-- End of code generated from the comments of the Config struct in builder/upcloud/config.go; -->
 
 
@@ -38,9 +34,17 @@ The upcloud builder is used to generate storage templates on UpCloud.
 
 - `server_plan` (string) - Server plan to use for the builder server. Defaults to `1xCPU-2GB`.
 
+- `storage_uuid` (string) - The UUID of the storage you want to use as a template when creating the server.
+  
+  Optionally use `storage_name` parameter to find matching storage.
+  
+  Deprecated: use a `storage` block instead. Cannot be used together with `storage` blocks.
+
 - `storage_name` (string) - The name of the storage that will be used to find the first matching storage in the list of existing templates.
   
   Note that `storage_uuid` parameter has higher priority. You should use either `storage_uuid` or `storage_name` for not strict matching (e.g "ubuntu server 24.04").
+  
+  Deprecated: use a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_prefix` (string) - The prefix to use for the generated template title. Defaults to `custom-image`.
   You can use this option to easily differentiate between different templates.
@@ -55,9 +59,38 @@ The upcloud builder is used to generate storage templates on UpCloud.
 - `storage_size` (int) - The storage size in gigabytes. Defaults to `25`.
   Changing this value is useful if you aim to build a template for larger server configurations where the preconfigured server disk is larger than 25 GB.
   The operating system disk can also be later extended if needed. Note that Windows templates require large storage size, than default 25 Gb.
+  
+  Deprecated: use the `size` option of a `storage` block instead.
 
 - `storage_tier` (string) - The storage tier to use. Available options are `maxiops`, `archive`, and `standard`. Defaults to `maxiops`.
   For most production workloads, MaxIOPS is recommended for best performance.
+  
+  Deprecated: use the `tier` option of a `storage` block instead.
+
+- `storage` ([]Storage) - The storages to create or clone onto the builder server, one `storage` block per disk.
+  Disks are attached in the order given, so the first block is the disk the server boots
+  from. An empty boot disk has no operating system and cannot normally be used to connect
+  to the server.
+  
+  A template is created for every disk of the builder server, so this also controls how
+  many templates the build produces. Use several blocks to build templates for a
+  multi-disk server, e.g. one whose data volume lives on a separate disk.
+  
+  When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size` and
+  `storage_tier` options describe the single storage to clone. They cannot be combined
+  with `storage` blocks.
+
+- `artifact_type` (string) - What the build produces out of the disks of the builder server. Available options are
+  `template` and `storage`. Defaults to `template`.
+  
+  A `template` is a storage of type template, ready to be used as the source of a new
+  server. Templates can only be cloned within a zone. A `storage` is a detached regular
+  storage, which can be cloned into any zone, at the cost of not being usable as a server
+  template directly. Use `storage` when a single set of artifacts has to serve servers in
+  several zones, instead of a per-zone template set built with `clone_zones`; the two
+  cannot be combined.
+  
+  Note that `template_labels` only applies to templates.
 
 - `state_timeout_duration` (duration string | ex: "1h5m2s") - The amount of time to wait for resource state changes. Defaults to `20m`.
 
@@ -73,6 +106,21 @@ The upcloud builder is used to generate storage templates on UpCloud.
 - `ssh_public_key_path` (string) - Path to SSH Public Key that will be used for provisioning.
 
 <!-- End of code generated from the comments of the Config struct in builder/upcloud/config.go; -->
+
+
+#### Storage object (Storage)
+
+<!-- Code generated from the comments of the Storage struct in builder/upcloud/config.go; DO NOT EDIT MANUALLY -->
+
+- `uuid` (string) - The UUID of the storage you want to clone. Omit it to create an empty storage.
+
+- `size` (int) - The storage size in gigabytes. Required for an empty storage; otherwise defaults to
+  the size of the source storage. A cloned storage can only be grown, never shrunk.
+
+- `tier` (string) - The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
+  Defaults to `maxiops`.
+
+<!-- End of code generated from the comments of the Storage struct in builder/upcloud/config.go; -->
 
 
 #### Network Interfaces object (NetworkInterface)
@@ -373,6 +421,119 @@ build {
       "apt-get update",
       "apt-get upgrade -y",
       "echo '${file(var.ssh_public_key)}' | tee /root/.ssh/authorized_keys",
+    ]
+  }
+}
+
+```
+
+#### Storage artifacts instead of templates
+By default the build produces storage templates, which can only be cloned inside the zone they
+were created in. Setting `artifact_type = "storage"` produces detached regular storages instead:
+those can be cloned into any zone, at the cost of not being usable as a server template directly.
+Use it when a single set of artifacts has to serve servers in several zones, as an alternative to
+building a per-zone template set with `clone_zones`; the two options cannot be combined.
+```hcl
+packer {
+  required_plugins {
+    upcloud = {
+      version = ">=v1.0.0"
+      source  = "github.com/UpCloudLtd/upcloud"
+    }
+  }
+}
+
+variable "username" {
+  type        = string
+  description = "UpCloud API username"
+  default     = "${env("UPCLOUD_USERNAME")}"
+}
+
+variable "password" {
+  type        = string
+  description = "UpCloud API password"
+  default     = "${env("UPCLOUD_PASSWORD")}"
+  sensitive   = true
+}
+
+source "upcloud" "test" {
+  username      = "${var.username}"
+  password      = "${var.password}"
+  zone          = "uk-lon1"
+  storage_name  = "ubuntu server 24.04"
+  template_name = "ubuntu-multizone"
+
+  # Produce detached regular storages instead of templates, so that the same artifacts can be
+  # cloned into servers in any zone.
+  artifact_type = "storage"
+}
+
+build {
+  sources = ["source.upcloud.test"]
+
+  provisioner "shell" {
+    inline = [
+      "apt-get update",
+      "apt-get upgrade -y",
+    ]
+  }
+}
+
+```
+
+#### Multiple storage devices
+This template uses one `storage` block per disk to attach a second, empty disk to the builder
+server. Omit `uuid` and specify `size` to create an empty disk rather than clone an existing one.
+A template is created for every disk, so the build produces one template per disk. Note that a
+storage template can only be cloned within the zone it was created in.
+```hcl
+packer {
+  required_plugins {
+    upcloud = {
+      version = ">=v1.0.0"
+      source  = "github.com/UpCloudLtd/upcloud"
+    }
+  }
+}
+
+variable "username" {
+  type        = string
+  description = "UpCloud API username"
+  default     = "${env("UPCLOUD_USERNAME")}"
+}
+
+variable "password" {
+  type        = string
+  description = "UpCloud API password"
+  default     = "${env("UPCLOUD_PASSWORD")}"
+  sensitive   = true
+}
+
+source "upcloud" "test" {
+  username        = "${var.username}"
+  password        = "${var.password}"
+  zone            = "nl-ams1"
+  template_prefix = "multi-disk-server"
+
+  # The server boots from the first storage.
+  storage {
+    uuid = "01000000-0000-4000-8000-000000000000"
+    size = 25
+  }
+
+  # A second, empty 50 GB disk. The build produces one
+  # template per disk: "multi-disk-server-<timestamp>" and "multi-disk-server-<timestamp>-disk2".
+  storage {
+    size = 50
+  }
+}
+
+build {
+  sources = ["source.upcloud.test"]
+
+  provisioner "shell" {
+    inline = [
+      "lsblk",
     ]
   }
 }

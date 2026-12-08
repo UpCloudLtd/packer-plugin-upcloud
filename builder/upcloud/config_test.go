@@ -754,12 +754,26 @@ func TestConfig_validateStorage(t *testing.T) {
 			expectError: false,
 		},
 		{
-			name: "missing storage uuid",
+			name: "empty boot storage",
 			storage: []upcloud.Storage{
 				{Size: 50},
 			},
+		},
+		{
+			name: "empty additional storage",
+			storage: []upcloud.Storage{
+				{UUID: "01000000-0000-4000-8000-000030060201"},
+				{Size: 10},
+			},
+		},
+		{
+			name: "empty storage without size",
+			storage: []upcloud.Storage{
+				{UUID: "01000000-0000-4000-8000-000030060201"},
+				{},
+			},
 			expectError:    true,
-			errorSubstring: "storage 0: 'uuid' must be specified",
+			errorSubstring: "storage 1: 'size' must be specified for an empty storage",
 		},
 		{
 			name: "invalid storage uuid",
@@ -773,6 +787,14 @@ func TestConfig_validateStorage(t *testing.T) {
 			name: "negative size",
 			storage: []upcloud.Storage{
 				{UUID: "01000000-0000-4000-8000-000030060201", Size: -1},
+			},
+			expectError:    true,
+			errorSubstring: "storage 0: 'size' must not be negative",
+		},
+		{
+			name: "negative empty storage size",
+			storage: []upcloud.Storage{
+				{Size: -1},
 			},
 			expectError:    true,
 			errorSubstring: "storage 0: 'size' must not be negative",
