@@ -80,6 +80,10 @@ type Storage struct {
 	// You can use this option to easily differentiate between different artifacts.
 	TitlePrefix string `mapstructure:"title_prefix"`
 
+	// Labels to configure for the artifact created out of this disk, be it a template or a
+	// storage.
+	Labels map[string]string `mapstructure:"labels"`
+
 	// What the build produces out of this disk of the builder server. Available options are
 	// `template`, `storage` and `none`. Defaults to `template`.
 	//
@@ -90,8 +94,6 @@ type Storage struct {
 	// several zones, instead of a per-zone template set built with `clone_zones`, which only
 	// applies to disks with the `template` artifact. With `none`, nothing is created out of
 	// the disk, so at least one of the disks must have another artifact.
-	//
-	// Note that `template_labels` only applies to templates.
 	Artifact string `mapstructure:"artifact"`
 }
 
@@ -154,6 +156,8 @@ type Config struct {
 	TemplateName string `mapstructure:"template_name"`
 
 	// Labels to configure for the template.
+	//
+	// Deprecated: use the `labels` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 	TemplateLabels map[string]string `mapstructure:"template_labels"`
 
 	// The storage size in gigabytes. Defaults to `25`.
@@ -179,7 +183,7 @@ type Config struct {
 	// multi-disk server, e.g. one whose data volume lives on a separate disk.
 	//
 	// When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size`, `storage_tier`,
-	// `template_name` and `template_prefix` options describe the single storage to clone. They
+	// `template_name`, `template_prefix` and `template_labels` options describe the single storage to clone. They
 	// cannot be combined with `storage` blocks.
 	Storage []Storage `mapstructure:"storage"`
 
@@ -274,6 +278,7 @@ func (c *Config) SetDefaults() {
 			Tier:        c.StorageTier,
 			Title:       c.TemplateName,
 			TitlePrefix: c.TemplatePrefix,
+			Labels:      c.TemplateLabels,
 		}}
 	}
 
@@ -415,6 +420,7 @@ func (c *Config) validateDeprecatedStorage() *packer.MultiError {
 		{"storage_tier", c.StorageTier != ""},
 		{"template_name", c.TemplateName != ""},
 		{"template_prefix", c.TemplatePrefix != ""},
+		{"template_labels", len(c.TemplateLabels) > 0},
 	} {
 		if option.set {
 			errs = packer.MultiErrorAppend(errs, fmt.Errorf("deprecated '%s' cannot be used together with 'storage' blocks", option.name))

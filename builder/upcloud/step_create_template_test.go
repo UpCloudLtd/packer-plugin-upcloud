@@ -24,6 +24,7 @@ type createTemplateDriver struct {
 	clones    []cloneCall
 	templates []string // UUIDs of the templatized storages
 	titles    map[string]string
+	labels    map[string]map[string]string // UUID of the labeled storage -> labels
 }
 
 type cloneCall struct {
@@ -47,8 +48,9 @@ func (f *createTemplateDriver) CloneStorage(_ context.Context, storageUUID, zone
 	return &upcloudapi.Storage{UUID: uuid, Type: upcloudapi.StorageTypeNormal, Zone: zone}, nil
 }
 
-func (f *createTemplateDriver) CreateTemplate(_ context.Context, storageUUID, title string, _ map[string]string) (*upcloudapi.Storage, error) {
+func (f *createTemplateDriver) CreateTemplate(_ context.Context, storageUUID, title string, labels map[string]string) (*upcloudapi.Storage, error) {
 	f.templates = append(f.templates, storageUUID)
+	f.setLabels("template-of-"+storageUUID, labels)
 	if f.titles == nil {
 		f.titles = map[string]string{}
 	}
@@ -164,4 +166,48 @@ func TestStepCreateTemplate_Titles(t *testing.T) {
 		"template-of-disk-4": "packer-build-disk4",
 		"clone-0":            "my-data",
 	}, prefixes)
+}
+
+func (f *createTemplateDriver) setLabels(uuid string, labels map[string]string) {
+	if len(labels) == 0 {
+		return
+	}
+	if f.labels == nil {
+		f.labels = map[string]map[string]string{}
+	}
+	f.labels[uuid] = labels
+}
+
+func (f *createTemplateDriver) SetStorageLabels(_ context.Context, storageUUID string, labels map[string]string) (*upcloudapi.Storage, error) {
+	f.setLabels(storageUUID, labels)
+	return &upcloudapi.Storage{UUID: storageUUID, Type: upcloudapi.StorageTypeNormal}, nil
+}
+
+func TestStepCreateTemplate_Labels(t *testing.T) {
+	t.Parallel()
+
+	d := &createTemplateDriver{disks: []string{"disk-1", "disk-2", "disk-3"}}
+	state := new(multistep.BasicStateBag)
+	state.Put("server_uuid", "server-uuid")
+	state.Put("ui", &packer.MockUi{})
+	state.Put("driver", driver.Driver(d))
+
+	step := &upcloud.StepCreateTemplate{Config: &upcloud.Config{
+		Zone:       "fi-hel1",
+		CloneZones: []string{"nl-ams1"},
+		Storage: []upcloud.Storage{
+			{Artifact: upcloud.ArtifactTemplate, Labels: map[string]string{"disk": "boot"}},
+			{Artifact: upcloud.ArtifactStorage, Labels: map[string]string{"disk": "data"}},
+			{Artifact: upcloud.ArtifactStorage},
+		},
+	}}
+
+	require.Equal(t, multistep.ActionContinue, step.Run(context.Background(), state))
+
+	// the labels of a storage are applied to its template in every zone and to its regular storage
+	assert.Equal(t, map[string]map[string]string{
+		"template-of-disk-1":  {"disk": "boot"},
+		"template-of-clone-0": {"disk": "boot"},
+		"clone-1":             {"disk": "data"},
+	}, d.labels)
 }
