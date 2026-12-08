@@ -32,10 +32,9 @@ source "upcloud" "test" {
     size = 25
   }
 
-  # A second disk, cloned from an existing storage and grown to 50 GB. The build produces one
+  # A second, empty 50 GB disk. The build produces one
   # template per disk: "multi-disk-server-<timestamp>" and "multi-disk-server-<timestamp>-disk2".
   storage {
-    uuid = "01000000-0000-4000-8000-000000000001"
     size = 50
   }
 }

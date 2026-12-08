@@ -1,7 +1,9 @@
 <!-- Code generated from the comments of the Storage struct in builder/upcloud/config.go; DO NOT EDIT MANUALLY -->
 
-- `size` (int) - The storage size in gigabytes. Defaults to the size of the source storage.
-  Note that a cloned storage can only be grown, never shrunk.
+- `uuid` (string) - The UUID of the storage you want to clone. Omit it to create an empty storage.
+
+- `size` (int) - The storage size in gigabytes. Required for an empty storage; otherwise defaults to
+  the size of the source storage. A cloned storage can only be grown, never shrunk.
 
 - `tier` (string) - The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
   Defaults to `maxiops`.

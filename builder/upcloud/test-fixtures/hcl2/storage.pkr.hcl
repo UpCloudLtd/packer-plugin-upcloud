@@ -1,14 +1,14 @@
 source "upcloud" "storage" {
   zone = "pl-waw1"
 
+  # Clone a storage from public template
   storage {
     uuid = "01000000-0000-4000-8000-000150020100" # Rocky Linux 9
   }
 
-  # The same public template is cloned again as a second device; the test only cares about the
-  # number of disks the builder server ends up with, not about their contents.
+  # Create an empty storage
   storage {
-    uuid = "01000000-0000-4000-8000-000150020100"
+    size = 10
     tier = "standard"
   }
 }

@@ -81,7 +81,7 @@ type (
 		SSHUsername string
 	}
 
-	// StorageDevice describes a storage device to clone onto the server.
+	// StorageDevice describes a storage device to create or clone onto the server.
 	StorageDevice struct {
 		UUID string
 		Size int
@@ -94,7 +94,7 @@ type (
 		SSHPublicKey string
 		Networking   []request.CreateServerInterface
 
-		// Storage devices to clone, in device order: the server boots from the first one.
+		// Storage devices in device order: the server boots from the first one.
 		Storage []StorageDevice
 	}
 )
@@ -452,8 +452,12 @@ func (d *driver) prepareCreateRequest(opts *ServerOpts) *request.CreateServerReq
 	storageDevices := make([]request.CreateServerStorageDevice, 0, len(opts.Storage))
 	for _, storage := range opts.Storage {
 		deviceNumber := len(storageDevices) + 1
+		action := request.CreateServerStorageDeviceActionClone
+		if storage.UUID == "" {
+			action = request.CreateServerStorageDeviceActionCreate
+		}
 		storageDevices = append(storageDevices, request.CreateServerStorageDevice{
-			Action:  request.CreateServerStorageDeviceActionClone,
+			Action:  action,
 			Storage: storage.UUID,
 			Title:   fmt.Sprintf("%s-disk%d", DefaultHostname, deviceNumber),
 			Size:    storage.Size,
