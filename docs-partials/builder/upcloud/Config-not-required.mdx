@@ -22,11 +22,15 @@
 
 - `template_prefix` (string) - The prefix to use for the generated template title. Defaults to `custom-image`.
   You can use this option to easily differentiate between different templates.
+  
+  Deprecated: use the `title_prefix` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_name` (string) - Similarly to `template_prefix`, but this will allow you to set the full template name and not just the prefix.
   Defaults to an empty string, meaning the name will be the storage title.
   You can use this option to easily differentiate between different templates.
   It cannot be used in conjunction with the prefix setting.
+  
+  Deprecated: use the `title` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_labels` (map[string]string) - Labels to configure for the template.
 
@@ -50,9 +54,9 @@
   many artifacts the build produces. Use several blocks to build artifacts for a
   multi-disk server, e.g. one whose data volume lives on a separate disk.
   
-  When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size` and
-  `storage_tier` options describe the single storage to clone. They cannot be combined
-  with `storage` blocks.
+  When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size`, `storage_tier`,
+  `template_name` and `template_prefix` options describe the single storage to clone. They
+  cannot be combined with `storage` blocks.
 
 - `state_timeout_duration` (duration string | ex: "1h5m2s") - The amount of time to wait for resource state changes. Defaults to `20m`.
 

@@ -23,9 +23,11 @@ type createTemplateDriver struct {
 	disks     []string
 	clones    []cloneCall
 	templates []string // UUIDs of the templatized storages
+	titles    map[string]string
 }
 
 type cloneCall struct {
+	title  string
 	source string
 	zone   string
 	result string
@@ -39,14 +41,18 @@ func (f *createTemplateDriver) GetServerStorages(_ context.Context, _ string) ([
 	return devices, nil
 }
 
-func (f *createTemplateDriver) CloneStorage(_ context.Context, storageUUID, zone, _, _ string) (*upcloudapi.Storage, error) {
+func (f *createTemplateDriver) CloneStorage(_ context.Context, storageUUID, zone, title, _ string) (*upcloudapi.Storage, error) {
 	uuid := fmt.Sprintf("clone-%d", len(f.clones))
-	f.clones = append(f.clones, cloneCall{source: storageUUID, zone: zone, result: uuid})
+	f.clones = append(f.clones, cloneCall{source: storageUUID, zone: zone, title: title, result: uuid})
 	return &upcloudapi.Storage{UUID: uuid, Type: upcloudapi.StorageTypeNormal, Zone: zone}, nil
 }
 
 func (f *createTemplateDriver) CreateTemplate(_ context.Context, storageUUID, title string, _ map[string]string) (*upcloudapi.Storage, error) {
 	f.templates = append(f.templates, storageUUID)
+	if f.titles == nil {
+		f.titles = map[string]string{}
+	}
+	f.titles[storageUUID] = title
 	return &upcloudapi.Storage{UUID: "template-of-" + storageUUID, Title: title, Type: upcloudapi.StorageTypeTemplate}, nil
 }
 
@@ -60,9 +66,8 @@ func TestStepCreateTemplate_ArtifactPerStorage(t *testing.T) {
 	state.Put("driver", driver.Driver(d))
 
 	step := &upcloud.StepCreateTemplate{Config: &upcloud.Config{
-		Zone:           "fi-hel1",
-		CloneZones:     []string{"nl-ams1"},
-		TemplatePrefix: "test",
+		Zone:       "fi-hel1",
+		CloneZones: []string{"nl-ams1"},
 		Storage: []upcloud.Storage{
 			{Artifact: upcloud.ArtifactTemplate},
 			{Artifact: upcloud.ArtifactStorage},
@@ -119,4 +124,44 @@ func TestStepCreateTemplate_ArtifactPerStorage(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, wantCleanup, cleanup)
+}
+
+func TestStepCreateTemplate_Titles(t *testing.T) {
+	t.Parallel()
+
+	d := &createTemplateDriver{disks: []string{"disk-1", "disk-2", "disk-3", "disk-4"}}
+	state := new(multistep.BasicStateBag)
+	state.Put("server_uuid", "server-uuid")
+	state.Put("ui", &packer.MockUi{})
+	state.Put("driver", driver.Driver(d))
+
+	step := &upcloud.StepCreateTemplate{Config: &upcloud.Config{
+		Zone: "fi-hel1",
+		Storage: []upcloud.Storage{
+			{Title: "my-boot-disk", Artifact: upcloud.ArtifactTemplate},
+			{TitlePrefix: "my-prefix", Artifact: upcloud.ArtifactTemplate},
+			{TitlePrefix: "my-data", Artifact: upcloud.ArtifactStorage},
+			{Artifact: upcloud.ArtifactTemplate},
+		},
+	}}
+
+	require.Equal(t, multistep.ActionContinue, step.Run(context.Background(), state))
+
+	// a title is used as is, a prefix is followed by a timestamp and the default prefix by the
+	// position of the storage
+	assert.Equal(t, "my-boot-disk", d.titles["disk-1"])
+	assert.Regexp(t, `^my-prefix-\d{8}-\d{6}$`, d.titles["disk-2"])
+	assert.Regexp(t, `^packer-build-disk4-\d{8}-\d{6}$`, d.titles["disk-4"])
+	require.Len(t, d.clones, 1)
+	assert.Regexp(t, `^my-data-\d{8}-\d{6}$`, d.clones[0].title)
+
+	// the prefixes are recorded for the metadata of the artifacts
+	prefixes, ok := state.Get("artifact_title_prefixes").(map[string]string)
+	require.True(t, ok)
+	assert.Equal(t, map[string]string{
+		"template-of-disk-1": "",
+		"template-of-disk-2": "my-prefix",
+		"template-of-disk-4": "packer-build-disk4",
+		"clone-0":            "my-data",
+	}, prefixes)
 }

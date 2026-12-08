@@ -106,6 +106,8 @@ func (a *Artifact) buildHCPPackerRegistryMetadata() ([]*image.Image, error) {
 		}
 	}
 
+	titlePrefixes, _ := a.StateData["title_prefixes"].(map[string]string)
+
 	images := make([]*image.Image, 0)
 	for _, template := range a.Templates {
 		img, err := image.FromArtifact(a,
@@ -121,9 +123,18 @@ func (a *Artifact) buildHCPPackerRegistryMetadata() ([]*image.Image, error) {
 		img.Labels["source_id"] = sourceTemplateUUID
 		img.Labels["source"] = sourceTemplateTitle
 		img.Labels["name"] = template.Title
-		img.Labels["name_prefix"] = a.config.TemplatePrefix
+		img.Labels["name_prefix"] = a.titlePrefix(titlePrefixes, template.UUID)
 		img.Labels["size"] = strconv.Itoa(template.Size)
 		images = append(images, img)
 	}
 	return images, nil
+}
+
+// titlePrefix returns the title prefix the artifact was created with. The deprecated
+// 'template_prefix' is the fallback for builds that did not record the prefixes.
+func (a *Artifact) titlePrefix(titlePrefixes map[string]string, uuid string) string {
+	if prefix, ok := titlePrefixes[uuid]; ok {
+		return prefix
+	}
+	return a.config.TemplatePrefix
 }

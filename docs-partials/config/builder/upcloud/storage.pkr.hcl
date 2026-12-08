@@ -21,21 +21,22 @@ variable "password" {
 }
 
 source "upcloud" "test" {
-  username        = "${var.username}"
-  password        = "${var.password}"
-  zone            = "nl-ams1"
-  template_prefix = "multi-disk-server"
+  username = "${var.username}"
+  password = "${var.password}"
+  zone     = "nl-ams1"
 
-  # The server boots from the first storage.
+  # The server boots from the first storage. The build produces a template of it, titled
+  # "multi-disk-server-<timestamp>".
   storage {
-    uuid = "01000000-0000-4000-8000-000000000000"
-    size = 25
+    uuid         = "01000000-0000-4000-8000-000000000000"
+    size         = 25
+    title_prefix = "multi-disk-server"
   }
 
-  # A second, empty 50 GB disk. The build produces one
-  # template per disk: "multi-disk-server-<timestamp>" and "multi-disk-server-<timestamp>-disk2".
+  # A second, empty 50 GB disk. A template titled "multi-disk-server-data" is created of it, too.
   storage {
-    size = 50
+    size  = 50
+    title = "multi-disk-server-data"
   }
 }
 
