@@ -76,7 +76,6 @@ type createdArtifacts struct {
 // template, or a detached regular storage, or nothing. The templates come first, followed by the
 // storages.
 //
-// A regular storage can be cloned into any zone, so one set of them serves every zone and
 // 'clone_zones' only applies to the templates: each template disk gets a per-zone clone of it.
 // Those intermediate clones are only there to be templatized, so they are returned for cleanup.
 // The regular storages are the artifacts themselves, so there is nothing to clean up for them.
