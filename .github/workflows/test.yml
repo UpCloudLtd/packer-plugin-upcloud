@@ -51,9 +51,20 @@ jobs:
           go-version-file: "go.mod"
 
       - name: Run integration tests
+        id: integration-tests
         env:
           UPCLOUD_USERNAME: ${{ secrets.UPCLOUD_API_USER }}
           UPCLOUD_PASSWORD: ${{ secrets.UPCLOUD_API_PASSWORD }}
           PACKER_ACC: 1
         run: make test_integration
 
+      - name: Upload failed integration test logs
+        if: failure() && steps.integration-tests.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-test-logs-${{ matrix.os }}
+          path: |
+            **/packer_log_*.txt
+            **/packer_init_log_*.txt
+          if-no-files-found: warn
+          retention-days: 7
