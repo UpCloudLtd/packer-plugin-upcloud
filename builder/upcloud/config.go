@@ -34,13 +34,14 @@ const (
 	MaxTemplateNameLength                 = 40
 	MaxTemplatePrefixLength               = 40
 
-	// ArtifactTypeTemplate produces storage templates, which can only be cloned inside the
-	// zone they were created in.
-	ArtifactTypeTemplate = "template"
-	// ArtifactTypeStorage produces detached regular storages, which can be cloned into any
-	// zone.
-	ArtifactTypeStorage = "storage"
-	DefaultArtifactType = ArtifactTypeTemplate
+	// ArtifactTemplate produces a storage template, which can only be cloned inside the zone it
+	// was created in.
+	ArtifactTemplate = "template"
+	// ArtifactStorage produces a detached regular storage, which can be cloned into any zone.
+	ArtifactStorage = "storage"
+	// ArtifactNone produces nothing, e.g. for a disk that only exists to support the build.
+	ArtifactNone    = "none"
+	DefaultArtifact = ArtifactTemplate
 )
 
 // for config type conversion.
@@ -67,6 +68,20 @@ type Storage struct {
 	// The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
 	// Defaults to `maxiops`.
 	Tier string `mapstructure:"tier"`
+
+	// What the build produces out of this disk of the builder server. Available options are
+	// `template`, `storage` and `none`. Defaults to `template`.
+	//
+	// A `template` is a storage of type template, ready to be used as the source of a new
+	// server. Templates can only be cloned within a zone. A `storage` is a detached regular
+	// storage, which can be cloned into any zone, at the cost of not being usable as a server
+	// template directly. Use `storage` when a single set of artifacts has to serve servers in
+	// several zones, instead of a per-zone template set built with `clone_zones`, which only
+	// applies to disks with the `template` artifact. With `none`, nothing is created out of
+	// the disk, so at least one of the disks must have another artifact.
+	//
+	// Note that `template_labels` only applies to templates.
+	Artifact string `mapstructure:"artifact"`
 }
 
 type IPAddress struct {
@@ -144,8 +159,8 @@ type Config struct {
 	// from. An empty boot disk has no operating system and cannot normally be used to connect
 	// to the server.
 	//
-	// A template is created for every disk of the builder server, so this also controls how
-	// many templates the build produces. Use several blocks to build templates for a
+	// An artifact is created for every disk of the builder server, so this also controls how
+	// many artifacts the build produces. Use several blocks to build artifacts for a
 	// multi-disk server, e.g. one whose data volume lives on a separate disk.
 	//
 	// When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size` and
@@ -153,26 +168,15 @@ type Config struct {
 	// with `storage` blocks.
 	Storage []Storage `mapstructure:"storage"`
 
-	// What the build produces out of the disks of the builder server. Available options are
-	// `template` and `storage`. Defaults to `template`.
-	//
-	// A `template` is a storage of type template, ready to be used as the source of a new
-	// server. Templates can only be cloned within a zone. A `storage` is a detached regular
-	// storage, which can be cloned into any zone, at the cost of not being usable as a server
-	// template directly. Use `storage` when a single set of artifacts has to serve servers in
-	// several zones, instead of a per-zone template set built with `clone_zones`; the two
-	// cannot be combined.
-	//
-	// Note that `template_labels` only applies to templates.
-	ArtifactType string `mapstructure:"artifact_type"`
-
 	// The amount of time to wait for resource state changes. Defaults to `20m`.
 	Timeout time.Duration `mapstructure:"state_timeout_duration"`
 
 	// The amount of time to wait after booting the server. Defaults to '0s'
 	BootWait time.Duration `mapstructure:"boot_wait"`
 
-	// The array of extra zones (locations) where created templates should be cloned.
+	// The array of extra zones (locations) where created templates should be cloned. Only applies
+	// to the storages with the `template` artifact.
+	//
 	// Note that default `state_timeout_duration` is not enough for cloning, better to increase a value depending on storage size.
 	CloneZones []string `mapstructure:"clone_zones"`
 
@@ -237,10 +241,6 @@ func (c *Config) SetDefaults() {
 		c.StorageSize = DefaultStorageSize
 	}
 
-	if c.ArtifactType == "" {
-		c.ArtifactType = DefaultArtifactType
-	}
-
 	if c.StorageTier == "" {
 		c.StorageTier = DefaultStorageTier
 	}
@@ -258,6 +258,9 @@ func (c *Config) SetDefaults() {
 	for i := range c.Storage {
 		if c.Storage[i].Tier == "" {
 			c.Storage[i].Tier = DefaultStorageTier
+		}
+		if c.Storage[i].Artifact == "" {
+			c.Storage[i].Artifact = DefaultArtifact
 		}
 	}
 
@@ -309,20 +312,9 @@ func (c *Config) validate() *packer.MultiError {
 		errs = packer.MultiErrorAppend(errs, storageErrs.Errors...)
 	}
 
-	switch c.ArtifactType {
-	case ArtifactTypeTemplate:
-		// valid
-	case ArtifactTypeStorage:
-		// A regular storage can be cloned into any zone, which is the whole point of this
-		// artifact type, so building a per-zone set of them makes no sense.
-		if len(c.CloneZones) > 0 {
-			errs = packer.MultiErrorAppend(
-				errs, fmt.Errorf("'clone_zones' cannot be used when 'artifact_type' is %q, since such a storage can be cloned into any zone", ArtifactTypeStorage),
-			)
-		}
-	default:
+	if len(c.CloneZones) > 0 && !c.hasArtifact(ArtifactTemplate) {
 		errs = packer.MultiErrorAppend(
-			errs, fmt.Errorf("'artifact_type' must be either %q or %q, got %q", ArtifactTypeTemplate, ArtifactTypeStorage, c.ArtifactType),
+			errs, fmt.Errorf("'clone_zones' requires at least one storage with %q artifact, since a storage with %q artifact can be cloned into any zone", ArtifactTemplate, ArtifactStorage),
 		)
 	}
 
@@ -393,9 +385,20 @@ func (c *Config) validateDeprecatedStorage() *packer.MultiError {
 	return errs
 }
 
+// hasArtifact returns true if any of the storages is configured to produce the given artifact.
+func (c *Config) hasArtifact(artifact string) bool {
+	for _, storage := range c.Storage {
+		if storage.Artifact == artifact {
+			return true
+		}
+	}
+	return false
+}
+
 // validateStorage checks storage device configuration.
 func (c *Config) validateStorage() *packer.MultiError {
 	var errs *packer.MultiError
+	producesArtifact := false
 
 	for i, storage := range c.Storage {
 		if storage.UUID != "" {
@@ -409,6 +412,18 @@ func (c *Config) validateStorage() *packer.MultiError {
 		if storage.Size < 0 {
 			errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: 'size' must not be negative", i))
 		}
+
+		switch storage.Artifact {
+		case ArtifactTemplate, ArtifactStorage:
+			producesArtifact = true
+		case ArtifactNone:
+		default:
+			errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: 'artifact' must be one of %q, %q or %q, got %q", i, ArtifactTemplate, ArtifactStorage, ArtifactNone, storage.Artifact))
+		}
+	}
+
+	if len(c.Storage) > 0 && !producesArtifact && errs == nil {
+		errs = packer.MultiErrorAppend(errs, fmt.Errorf("at least one 'storage' block must have 'artifact' other than %q", ArtifactNone))
 	}
 
 	return errs

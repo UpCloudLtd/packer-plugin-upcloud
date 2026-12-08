@@ -27,9 +27,14 @@ func (s *StepCreateServer) Run(ctx context.Context, state multistep.StateBag) mu
 		return stepHaltWithError(state, err)
 	}
 
-	storage, err := s.getStorage(ctx, ui, drv)
-	if err != nil {
-		return stepHaltWithError(state, err)
+	// the boot storage is empty, and thus has no source to look up, when it has neither
+	// a UUID nor a name to resolve one from
+	var storage *upcloud.Storage
+	if s.Config.Storage[0].UUID != "" || s.Config.StorageName != "" {
+		storage, err = s.getStorage(ctx, ui, drv)
+		if err != nil {
+			return stepHaltWithError(state, err)
+		}
 	}
 
 	response, err := s.createServer(ctx, ui, drv, storage, sshKeyPublic)
@@ -73,15 +78,12 @@ func (s *StepCreateServer) validateState(state multistep.StateBag) (packer.Ui, d
 	return ui, drv, sshKeyPublic, nil
 }
 
-// getStorage retrieves the source of the first configured storage, if it has one.
+// getStorage retrieves the source of the first configured storage.
 // It is resolved through the API so that the deprecated 'storage_name' lookup keeps working and
 // so that its title is available for the template metadata.
 func (s *StepCreateServer) getStorage(ctx context.Context, ui packer.Ui, drv driver.Driver) (*upcloud.Storage, error) {
-	bootStorage := s.Config.Storage[0]
-	if bootStorage.UUID == "" && s.Config.StorageName == "" {
-		return nil, nil
-	}
 	ui.Say("Getting storage...")
+	bootStorage := s.Config.Storage[0]
 	storage, err := drv.GetStorage(ctx, bootStorage.UUID, s.Config.StorageName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get storage (UUID: %s, Name: %s): %w", bootStorage.UUID, s.Config.StorageName, err)
@@ -89,7 +91,8 @@ func (s *StepCreateServer) getStorage(ctx context.Context, ui packer.Ui, drv dri
 	return storage, nil
 }
 
-// createServer creates the server with the specified configuration.
+// createServer creates the server with the specified configuration. The storage is the source of
+// the first configured storage, or nil when that one is created empty.
 func (s *StepCreateServer) createServer(ctx context.Context, ui packer.Ui, drv driver.Driver, storage *upcloud.Storage, sshKeyPublic string) (*upcloud.ServerDetails, error) {
 	var bootUUID string
 	if storage != nil {

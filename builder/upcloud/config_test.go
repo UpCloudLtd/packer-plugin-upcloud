@@ -3,6 +3,7 @@
 package upcloud_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -834,83 +835,133 @@ func TestConfig_validateStorage(t *testing.T) {
 	}
 }
 
-func TestConfig_Prepare_ArtifactType(t *testing.T) {
+func TestConfig_Prepare_StorageArtifact(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name           string
-		artifactType   interface{}
+		artifact       interface{}
 		expected       string
-		expectError    bool
 		errorSubstring string
 	}{
 		{
-			name:         "defaults to template",
-			artifactType: nil,
-			expected:     "template",
+			name:     "defaults to template",
+			artifact: nil,
+			expected: "template",
 		},
 		{
-			name:         "explicit template",
-			artifactType: "template",
-			expected:     "template",
+			name:     "explicit template",
+			artifact: "template",
+			expected: "template",
 		},
 		{
-			name:         "storage",
-			artifactType: "storage",
-			expected:     "storage",
+			name:     "storage",
+			artifact: "storage",
+			expected: "storage",
 		},
 		{
-			name:           "unknown type",
-			artifactType:   "snapshot",
-			expectError:    true,
-			errorSubstring: `'artifact_type' must be either "template" or "storage", got "snapshot"`,
+			name:           "none only",
+			artifact:       "none",
+			errorSubstring: `at least one 'storage' block must have 'artifact' other than "none"`,
+		},
+		{
+			name:           "unknown artifact",
+			artifact:       "snapshot",
+			errorSubstring: `storage 0: 'artifact' must be one of "template", "storage" or "none", got "snapshot"`,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			raw := map[string]interface{}{
-				"username":     "testuser",
-				"password":     "testpass",
-				"zone":         "fi-hel1",
-				"storage_uuid": "01000000-0000-4000-8000-000030060200",
-			}
-			if tt.artifactType != nil {
-				raw["artifact_type"] = tt.artifactType
+			block := map[string]interface{}{"uuid": "01000000-0000-4000-8000-000030060200"}
+			if tt.artifact != nil {
+				block["artifact"] = tt.artifact
 			}
 
 			c := &upcloud.Config{}
-			_, err := c.Prepare(raw)
+			_, err := c.Prepare(map[string]interface{}{
+				"username": "testuser",
+				"password": "testpass",
+				"zone":     "fi-hel1",
+				"storage":  []map[string]interface{}{block},
+			})
 
-			if tt.expectError {
+			if tt.errorSubstring != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.errorSubstring)
 				return
 			}
-			assert.NoError(t, err)
-			assert.Equal(t, tt.expected, c.ArtifactType)
+			require.NoError(t, err)
+			require.Len(t, c.Storage, 1)
+			assert.Equal(t, tt.expected, c.Storage[0].Artifact)
 		})
 	}
 }
 
-func TestConfig_Prepare_StorageArtifactRejectsCloneZones(t *testing.T) {
+func TestConfig_Prepare_StorageArtifactNoneWithOtherArtifact(t *testing.T) {
 	t.Parallel()
 	c := &upcloud.Config{}
-	raws := []interface{}{
-		map[string]interface{}{
-			"username":      "testuser",
-			"password":      "testpass",
-			"zone":          "fi-hel1",
-			"storage_uuid":  "01000000-0000-4000-8000-000030060200",
-			"artifact_type": "storage",
-			"clone_zones":   []string{"nl-ams1"},
+	_, err := c.Prepare(map[string]interface{}{
+		"username": "testuser",
+		"password": "testpass",
+		"zone":     "fi-hel1",
+		"storage": []map[string]interface{}{
+			{"uuid": "01000000-0000-4000-8000-000030060200"},
+			{"size": 10, "artifact": "none"},
 		},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 2)
+	assert.Equal(t, "template", c.Storage[0].Artifact)
+	assert.Equal(t, "none", c.Storage[1].Artifact)
+}
+
+func TestConfig_Prepare_LegacyStorageProducesTemplate(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username":     "testuser",
+		"password":     "testpass",
+		"zone":         "fi-hel1",
+		"storage_uuid": "01000000-0000-4000-8000-000030060200",
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 1)
+	assert.Equal(t, "template", c.Storage[0].Artifact)
+}
+
+func TestConfig_Prepare_CloneZonesRequireTemplateArtifact(t *testing.T) {
+	t.Parallel()
+	prepare := func(t *testing.T, artifacts ...string) error {
+		t.Helper()
+		blocks := make([]map[string]interface{}, 0, len(artifacts))
+		for _, artifact := range artifacts {
+			blocks = append(blocks, map[string]interface{}{"size": 10, "artifact": artifact})
+		}
+
+		c := &upcloud.Config{}
+		_, err := c.Prepare(map[string]interface{}{
+			"username":    "testuser",
+			"password":    "testpass",
+			"zone":        "fi-hel1",
+			"clone_zones": []string{"nl-ams1"},
+			"storage":     blocks,
+		})
+		if err != nil {
+			return fmt.Errorf("prepare config: %w", err)
+		}
+		return nil
 	}
 
 	// a regular storage can be cloned into any zone, so a per-zone set of them makes no sense
-	_, err := c.Prepare(raws...)
+	err := prepare(t, "storage")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), `'clone_zones' cannot be used when 'artifact_type' is "storage"`)
+	assert.Contains(t, err.Error(), `'clone_zones' requires at least one storage with "template" artifact`)
+
+	// the zones apply to the disks that produce templates
+	assert.NoError(t, prepare(t, "template", "storage"))
 }
 
 func TestConfig_Prepare_TemplateArtifactAllowsCloneZones(t *testing.T) {

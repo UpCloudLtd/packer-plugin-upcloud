@@ -79,20 +79,22 @@ This template uses `network_interfaces` to define network interfaces to be used 
 ```
 
 #### Storage artifacts instead of templates
-By default the build produces storage templates, which can only be cloned inside the zone they
-were created in. Setting `artifact_type = "storage"` produces detached regular storages instead:
-those can be cloned into any zone, at the cost of not being usable as a server template directly.
-Use it when a single set of artifacts has to serve servers in several zones, as an alternative to
-building a per-zone template set with `clone_zones`; the two options cannot be combined.
+By default the build produces a storage template of every disk, which can only be cloned inside the
+zone it was created in. Setting `artifact = "storage"` in a `storage` block produces a detached
+regular storage of that disk instead: it can be cloned into any zone, at the cost of not being
+usable as a server template directly. Use it when a single set of artifacts has to serve servers in
+several zones, as an alternative to building a per-zone template set with `clone_zones`, which only
+applies to the disks that produce templates.
 ```hcl
-@include 'config/builder/upcloud/artifact_type_storage.pkr.hcl'
+@include 'config/builder/upcloud/storage_artifact.pkr.hcl'
 ```
 
 #### Multiple storage devices
 This template uses one `storage` block per disk to attach a second, empty disk to the builder
 server. Omit `uuid` and specify `size` to create an empty disk rather than clone an existing one.
-A template is created for every disk, so the build produces one template per disk. Note that a
-storage template can only be cloned within the zone it was created in.
+By default a template is created for every disk, so the build produces one template per disk; use
+the `artifact` option of a `storage` block to change that. Note that a storage template can only be
+cloned within the zone it was created in.
 ```hcl
 @include 'config/builder/upcloud/storage.pkr.hcl'
 ```

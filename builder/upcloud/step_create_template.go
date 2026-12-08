@@ -50,15 +50,7 @@ func (s *StepCreateTemplate) Run(ctx context.Context, state multistep.StateBag) 
 
 	baseTitle := s.baseTemplateTitle()
 
-	var (
-		artifacts          []*upcloud.Storage
-		cleanupStorageUUID []string
-	)
-	if s.Config.ArtifactType == ArtifactTypeStorage {
-		artifacts, err = s.createStorages(ctx, ui, drv, storages, baseTitle)
-	} else {
-		artifacts, cleanupStorageUUID, err = s.createTemplates(ctx, ui, drv, storages, baseTitle)
-	}
+	artifacts, cleanupStorageUUID, err := s.createArtifacts(ctx, ui, drv, storages, baseTitle)
 	if err != nil {
 		return stepHaltWithError(state, err)
 	}
@@ -69,18 +61,41 @@ func (s *StepCreateTemplate) Run(ctx context.Context, state multistep.StateBag) 
 	return multistep.ActionContinue
 }
 
-// createTemplates templatizes every disk of the builder server, plus a per-zone clone of each disk
-// for every zone in 'clone_zones'. The intermediate clones are only there to be templatized, so
-// they are returned for cleanup.
-func (s *StepCreateTemplate) createTemplates(
+// createArtifacts produces the artifact configured for every disk of the builder server: a
+// template, or a detached regular storage, or nothing. The templates come first, followed by the storages.
+//
+// A regular storage can be cloned into any zone, so one set of them serves every zone and
+// 'clone_zones' only applies to the templates: each template disk gets a per-zone clone of it.
+// Those intermediate clones are only there to be templatized, so they are returned for cleanup.
+// The regular storages are the artifacts themselves, so there is nothing to clean up for them.
+func (s *StepCreateTemplate) createArtifacts(
 	ctx context.Context, ui packer.Ui, drv driver.Driver, storages []upcloud.ServerStorageDevice, baseTitle string,
 ) ([]*upcloud.Storage, []string, error) {
-	// cloning to zones
-	cleanupStorageUUID := []string{}
-	sources := make([]templateSource, 0, len(storages)*(len(s.Config.CloneZones)+1))
+	var (
+		cleanupStorageUUID []string
+		sources            []templateSource
+		regularStorages    []*upcloud.Storage
+	)
 
 	for i, storage := range storages {
 		title := templateTitleForDisk(baseTitle, i)
+
+		artifact := s.artifactForDisk(i)
+		if artifact == ArtifactNone {
+			continue
+		}
+
+		if artifact == ArtifactStorage {
+			ui.Say(fmt.Sprintf("Cloning storage %q...", storage.UUID))
+			clonedStorage, err := drv.CloneStorage(ctx, storage.UUID, s.Config.Zone, title, storage.Tier)
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to clone disk %d: %w", i+1, err)
+			}
+			regularStorages = append(regularStorages, clonedStorage)
+			ui.Say(fmt.Sprintf("Storage %q created...", clonedStorage.UUID))
+			continue
+		}
+
 		sources = append(sources, templateSource{storageUUID: storage.UUID, title: title})
 
 		for _, zone := range s.Config.CloneZones {
@@ -96,8 +111,8 @@ func (s *StepCreateTemplate) createTemplates(
 	}
 	ui.Say("Cloning completed...")
 
-	// creating template
-	templates := []*upcloud.Storage{}
+	// creating templates
+	artifacts := make([]*upcloud.Storage, 0, len(sources)+len(regularStorages))
 
 	for _, source := range sources {
 		ui.Say(fmt.Sprintf("Creating template for storage %q...", source.storageUUID))
@@ -106,34 +121,20 @@ func (s *StepCreateTemplate) createTemplates(
 			return nil, nil, fmt.Errorf("failed to create template %q: %w", source.title, err)
 		}
 
-		templates = append(templates, t)
+		artifacts = append(artifacts, t)
 		ui.Say(fmt.Sprintf("Template for storage %q created...", source.storageUUID))
 	}
 
-	return templates, cleanupStorageUUID, nil
+	return append(artifacts, regularStorages...), cleanupStorageUUID, nil
 }
 
-// createStorages clones every disk of the builder server into a detached regular storage. One set
-// serves every zone, since such a storage can be cloned into any zone, so 'clone_zones' does not
-// apply here and is rejected by the configuration. The clones are the artifact itself, so there is
-// nothing to clean up afterwards.
-func (s *StepCreateTemplate) createStorages(
-	ctx context.Context, ui packer.Ui, drv driver.Driver, storages []upcloud.ServerStorageDevice, baseTitle string,
-) ([]*upcloud.Storage, error) {
-	artifacts := make([]*upcloud.Storage, 0, len(storages))
-	for i, storage := range storages {
-		title := templateTitleForDisk(baseTitle, i)
-		ui.Say(fmt.Sprintf("Cloning storage %q...", storage.UUID))
-		clonedStorage, err := drv.CloneStorage(ctx, storage.UUID, s.Config.Zone, title, storage.Tier)
-		if err != nil {
-			return nil, fmt.Errorf("failed to clone disk %d: %w", i+1, err)
-		}
-		artifacts = append(artifacts, clonedStorage)
-		ui.Say(fmt.Sprintf("Storage %q created...", clonedStorage.UUID))
+// artifactForDisk returns the artifact to produce out of the disk at the given index. The disks
+// of the builder server are in the order of the configured storages.
+func (s *StepCreateTemplate) artifactForDisk(diskIndex int) string {
+	if diskIndex < len(s.Config.Storage) && s.Config.Storage[diskIndex].Artifact != "" {
+		return s.Config.Storage[diskIndex].Artifact
 	}
-	ui.Say("Cloning completed...")
-
-	return artifacts, nil
+	return DefaultArtifact
 }
 
 // baseTemplateTitle returns the title to give the created templates. It is evaluated once per

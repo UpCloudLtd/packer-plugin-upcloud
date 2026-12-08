@@ -82,7 +82,6 @@ type FlatConfig struct {
 	StorageSize               *int                   `mapstructure:"storage_size" cty:"storage_size" hcl:"storage_size"`
 	StorageTier               *string                `mapstructure:"storage_tier" cty:"storage_tier" hcl:"storage_tier"`
 	Storage                   []FlatStorage          `mapstructure:"storage" cty:"storage" hcl:"storage"`
-	ArtifactType              *string                `mapstructure:"artifact_type" cty:"artifact_type" hcl:"artifact_type"`
 	Timeout                   *string                `mapstructure:"state_timeout_duration" cty:"state_timeout_duration" hcl:"state_timeout_duration"`
 	BootWait                  *string                `mapstructure:"boot_wait" cty:"boot_wait" hcl:"boot_wait"`
 	CloneZones                []string               `mapstructure:"clone_zones" cty:"clone_zones" hcl:"clone_zones"`
@@ -175,7 +174,6 @@ func (*FlatConfig) HCL2Spec() map[string]hcldec.Spec {
 		"storage_size":                 &hcldec.AttrSpec{Name: "storage_size", Type: cty.Number, Required: false},
 		"storage_tier":                 &hcldec.AttrSpec{Name: "storage_tier", Type: cty.String, Required: false},
 		"storage":                      &hcldec.BlockListSpec{TypeName: "storage", Nested: hcldec.ObjectSpec((*FlatStorage)(nil).HCL2Spec())},
-		"artifact_type":                &hcldec.AttrSpec{Name: "artifact_type", Type: cty.String, Required: false},
 		"state_timeout_duration":       &hcldec.AttrSpec{Name: "state_timeout_duration", Type: cty.String, Required: false},
 		"boot_wait":                    &hcldec.AttrSpec{Name: "boot_wait", Type: cty.String, Required: false},
 		"clone_zones":                  &hcldec.AttrSpec{Name: "clone_zones", Type: cty.List(cty.String), Required: false},
@@ -243,9 +241,10 @@ func (*FlatNetworkInterface) HCL2Spec() map[string]hcldec.Spec {
 // FlatStorage is an auto-generated flat version of Storage.
 // Where the contents of a field with a `mapstructure:,squash` tag are bubbled up.
 type FlatStorage struct {
-	UUID *string `mapstructure:"uuid" cty:"uuid" hcl:"uuid"`
-	Size *int    `mapstructure:"size" cty:"size" hcl:"size"`
-	Tier *string `mapstructure:"tier" cty:"tier" hcl:"tier"`
+	UUID     *string `mapstructure:"uuid" cty:"uuid" hcl:"uuid"`
+	Size     *int    `mapstructure:"size" cty:"size" hcl:"size"`
+	Tier     *string `mapstructure:"tier" cty:"tier" hcl:"tier"`
+	Artifact *string `mapstructure:"artifact" cty:"artifact" hcl:"artifact"`
 }
 
 // FlatMapstructure returns a new FlatStorage.
@@ -260,9 +259,10 @@ func (*Storage) FlatMapstructure() interface{ HCL2Spec() map[string]hcldec.Spec 
 // The decoded values from this spec will then be applied to a FlatStorage.
 func (*FlatStorage) HCL2Spec() map[string]hcldec.Spec {
 	s := map[string]hcldec.Spec{
-		"uuid": &hcldec.AttrSpec{Name: "uuid", Type: cty.String, Required: false},
-		"size": &hcldec.AttrSpec{Name: "size", Type: cty.Number, Required: false},
-		"tier": &hcldec.AttrSpec{Name: "tier", Type: cty.String, Required: false},
+		"uuid":     &hcldec.AttrSpec{Name: "uuid", Type: cty.String, Required: false},
+		"size":     &hcldec.AttrSpec{Name: "size", Type: cty.Number, Required: false},
+		"tier":     &hcldec.AttrSpec{Name: "tier", Type: cty.String, Required: false},
+		"artifact": &hcldec.AttrSpec{Name: "artifact", Type: cty.String, Required: false},
 	}
 	return s
 }

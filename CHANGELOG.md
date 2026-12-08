@@ -13,9 +13,10 @@ See updating [Changelog example here](https://keepachangelog.com/en/1.0.0/)
   template per disk. The `storage_uuid`, `storage_name`, `storage_size` and `storage_tier`
   options keep working and describe the single storage, but they cannot be combined with
   `storage` blocks.
-- `artifact_type` parameter to builder configuration for producing detached regular storages
-  instead of storage templates. Unlike a template, a regular storage can be cloned into any zone,
-  so a single set of artifacts can serve servers in several zones.
+- `artifact` option to builder `storage` blocks for producing a detached regular storage of a disk
+  instead of a storage template, or nothing at all with `none`. Unlike a template, a regular
+  storage can be cloned into any zone, so a single set of artifacts can serve servers in several
+  zones.
 
 ### Deprecated
 

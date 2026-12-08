@@ -1,6 +1,6 @@
 //go:build !integration
 
-package upcloud
+package upcloud //nolint:testpackage // the tests inspect the state populated by the step
 
 import (
 	"context"
@@ -16,61 +16,82 @@ import (
 	"github.com/UpCloudLtd/upcloud-go-api/v8/upcloud"
 )
 
-type serverTestDriver struct {
+// createServerDriver records the storage lookups and the server creation request.
+type createServerDriver struct {
 	driver.Driver
 	storageCalls int
 	serverOpts   *driver.ServerOpts
 }
 
-func (d *serverTestDriver) GetStorage(_ context.Context, uuid, name string) (*upcloud.Storage, error) {
+func (d *createServerDriver) GetStorage(_ context.Context, uuid, name string) (*upcloud.Storage, error) {
 	d.storageCalls++
 	return &upcloud.Storage{UUID: uuid, Title: name}, nil
 }
 
-func (d *serverTestDriver) CreateServer(_ context.Context, opts *driver.ServerOpts) (*upcloud.ServerDetails, error) {
+func (d *createServerDriver) CreateServer(_ context.Context, opts *driver.ServerOpts) (*upcloud.ServerDetails, error) {
 	d.serverOpts = opts
-	return &upcloud.ServerDetails{}, nil
+	return &upcloud.ServerDetails{
+		Server: upcloud.Server{UUID: "server-uuid"},
+		IPAddresses: upcloud.IPAddressSlice{
+			{Access: upcloud.IPAddressAccessPublic, Family: upcloud.IPAddressFamilyIPv4, Address: "192.0.2.1"},
+		},
+	}, nil
 }
 
-func TestCreateServerWithEmptyBootStorage(t *testing.T) {
-	t.Parallel()
+func runCreateServer(t *testing.T, config *Config) (*createServerDriver, multistep.StateBag) {
+	t.Helper()
 
-	state := &multistep.BasicStateBag{}
+	d := &createServerDriver{}
+	state := new(multistep.BasicStateBag)
+	state.Put("ui", &packer.MockUi{})
+	state.Put("driver", driver.Driver(d))
+	state.Put("ssh_key_public", "ssh-key")
+
 	step := &StepCreateServer{
-		Config:        &Config{Storage: []Storage{{Size: 10, Tier: "standard"}}},
+		Config:        config,
 		GeneratedData: &packerbuilderdata.GeneratedData{State: state},
 	}
-	drv := &serverTestDriver{}
-	ui := &packer.MockUi{}
+	require.Equal(t, multistep.ActionContinue, step.Run(context.Background(), state))
+	return d, state
+}
 
-	storage, err := step.getStorage(context.Background(), ui, drv)
-	require.NoError(t, err)
-	assert.Nil(t, storage)
-	assert.Zero(t, drv.storageCalls)
+func TestStepCreateServer_EmptyBootStorageHasNoSource(t *testing.T) {
+	t.Parallel()
 
-	server, err := step.createServer(context.Background(), ui, drv, storage, "ssh-key")
-	require.NoError(t, err)
-	require.Len(t, drv.serverOpts.Storage, 1)
-	assert.Empty(t, drv.serverOpts.Storage[0].UUID)
-	assert.Equal(t, 10, drv.serverOpts.Storage[0].Size)
+	d, state := runCreateServer(t, &Config{
+		Storage: []Storage{{Size: 10, Tier: "standard"}},
+	})
 
-	step.populateState(state, storage, server, &IPAddress{})
+	assert.Zero(t, d.storageCalls)
+	require.Len(t, d.serverOpts.Storage, 1)
+	assert.Empty(t, d.serverOpts.Storage[0].UUID)
+	assert.Equal(t, 10, d.serverOpts.Storage[0].Size)
 	_, hasSource := state.GetOk("source_template_uuid")
 	assert.False(t, hasSource)
 }
 
-func TestGetStorageByLegacyName(t *testing.T) {
+func TestStepCreateServer_ClonedBootStorageIsLookedUp(t *testing.T) {
 	t.Parallel()
 
-	step := &StepCreateServer{Config: &Config{
+	d, state := runCreateServer(t, &Config{
+		Storage: []Storage{{UUID: "source-uuid"}, {Size: 10}},
+	})
+
+	assert.Equal(t, 1, d.storageCalls)
+	require.Len(t, d.serverOpts.Storage, 2)
+	assert.Equal(t, "source-uuid", d.serverOpts.Storage[0].UUID)
+	assert.Empty(t, d.serverOpts.Storage[1].UUID)
+	assert.Equal(t, "source-uuid", state.Get("source_template_uuid"))
+}
+
+func TestStepCreateServer_StorageNameIsLookedUp(t *testing.T) {
+	t.Parallel()
+
+	d, state := runCreateServer(t, &Config{
 		Storage:     []Storage{{Size: 25}},
 		StorageName: "legacy-template",
-	}}
-	drv := &serverTestDriver{}
+	})
 
-	storage, err := step.getStorage(context.Background(), &packer.MockUi{}, drv)
-	require.NoError(t, err)
-	require.NotNil(t, storage)
-	assert.Equal(t, "legacy-template", storage.Title)
-	assert.Equal(t, 1, drv.storageCalls)
+	assert.Equal(t, 1, d.storageCalls)
+	assert.Equal(t, "legacy-template", state.Get("source_template_title"))
 }
