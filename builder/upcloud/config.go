@@ -35,10 +35,9 @@ const (
 	MaxTemplateNameLength                 = 40
 	MaxTemplatePrefixLength               = 40
 
-	// ArtifactTemplate produces a storage template, which can only be cloned inside the zone it
-	// was created in.
+	// ArtifactTemplate produces a storage template.
 	ArtifactTemplate = "template"
-	// ArtifactStorage produces a detached regular storage, which can be cloned into any zone.
+	// ArtifactStorage produces a detached regular storage.
 	ArtifactStorage = "storage"
 	// ArtifactNone produces nothing, e.g. for a disk that only exists to support the build.
 	ArtifactNone    = "none"
@@ -88,12 +87,9 @@ type Storage struct {
 	// `template`, `storage` and `none`. Defaults to `template`.
 	//
 	// A `template` is a storage of type template, ready to be used as the source of a new
-	// server. Templates can only be cloned within a zone. A `storage` is a detached regular
-	// storage, which can be cloned into any zone, at the cost of not being usable as a server
-	// template directly. Use `storage` when a single set of artifacts has to serve servers in
-	// several zones, instead of a per-zone template set built with `clone_zones`, which only
-	// applies to disks with the `template` artifact. With `none`, nothing is created out of
-	// the disk, so at least one of the disks must have another artifact.
+	// server. A `storage` is a detached regular storage, which is not usable as a server
+	// template directly, but can be cloned into any zone. With `none`, nothing is created out
+	// of the disk, so at least one of the disks must have another artifact.
 	Artifact string `mapstructure:"artifact"`
 }
 
@@ -356,7 +352,7 @@ func (c *Config) validate() *packer.MultiError {
 
 	if len(c.CloneZones) > 0 && !c.hasArtifact(ArtifactTemplate) {
 		errs = packer.MultiErrorAppend(
-			errs, fmt.Errorf("'clone_zones' requires at least one storage with %q artifact, since a storage with %q artifact can be cloned into any zone", ArtifactTemplate, ArtifactStorage),
+			errs, fmt.Errorf("'clone_zones' requires at least one storage with %q artifact", ArtifactTemplate),
 		)
 	}
 

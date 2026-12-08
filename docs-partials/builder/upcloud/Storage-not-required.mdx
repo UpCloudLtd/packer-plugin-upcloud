@@ -23,11 +23,8 @@
   `template`, `storage` and `none`. Defaults to `template`.
   
   A `template` is a storage of type template, ready to be used as the source of a new
-  server. Templates can only be cloned within a zone. A `storage` is a detached regular
-  storage, which can be cloned into any zone, at the cost of not being usable as a server
-  template directly. Use `storage` when a single set of artifacts has to serve servers in
-  several zones, instead of a per-zone template set built with `clone_zones`, which only
-  applies to disks with the `template` artifact. With `none`, nothing is created out of
-  the disk, so at least one of the disks must have another artifact.
+  server. A `storage` is a detached regular storage, which is not usable as a server
+  template directly, but can be cloned into any zone. With `none`, nothing is created out
+  of the disk, so at least one of the disks must have another artifact.
 
 <!-- End of code generated from the comments of the Storage struct in builder/upcloud/config.go; -->

@@ -131,12 +131,9 @@ The upcloud builder is used to generate storage templates on UpCloud.
   `template`, `storage` and `none`. Defaults to `template`.
   
   A `template` is a storage of type template, ready to be used as the source of a new
-  server. Templates can only be cloned within a zone. A `storage` is a detached regular
-  storage, which can be cloned into any zone, at the cost of not being usable as a server
-  template directly. Use `storage` when a single set of artifacts has to serve servers in
-  several zones, instead of a per-zone template set built with `clone_zones`, which only
-  applies to disks with the `template` artifact. With `none`, nothing is created out of
-  the disk, so at least one of the disks must have another artifact.
+  server. A `storage` is a detached regular storage, which is not usable as a server
+  template directly, but can be cloned into any zone. With `none`, nothing is created out
+  of the disk, so at least one of the disks must have another artifact.
 
 <!-- End of code generated from the comments of the Storage struct in builder/upcloud/config.go; -->
 
@@ -446,12 +443,11 @@ build {
 ```
 
 #### Storage artifacts instead of templates
-By default the build produces a storage template of every disk, which can only be cloned inside the
-zone it was created in. Setting `artifact = "storage"` in a `storage` block produces a detached
-regular storage of that disk instead: it can be cloned into any zone, at the cost of not being
-usable as a server template directly. Use it when a single set of artifacts has to serve servers in
-several zones, as an alternative to building a per-zone template set with `clone_zones`, which only
-applies to the disks that produce templates.
+By default the build produces a storage template of every disk. Setting `artifact = "storage"` in
+a `storage` block produces a detached regular storage of that disk instead. Unlike a template,
+which can only be cloned inside the zone it was created in, a regular storage can be cloned into
+any zone, which makes it a fit for a single set of artifacts that has to serve servers in several
+zones. `clone_zones` only applies to the disks that produce templates.
 ```hcl
 packer {
   required_plugins {
@@ -507,8 +503,7 @@ This template uses one `storage` block per disk to attach a second, empty disk t
 server. Omit `uuid` and specify `size` to create an empty disk rather than clone an existing one.
 By default a template is created for every disk, so the build produces one template per disk; use
 the `artifact` option of a `storage` block to change that. Use the `title` or `title_prefix` option
-to set the title of the artifact. Note that a storage template can only be
-cloned within the zone it was created in.
+to set the title of the artifact.
 ```hcl
 packer {
   required_plugins {

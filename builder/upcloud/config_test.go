@@ -958,7 +958,6 @@ func TestConfig_Prepare_CloneZonesRequireTemplateArtifact(t *testing.T) {
 		return nil
 	}
 
-	// a regular storage can be cloned into any zone, so a per-zone set of them makes no sense
 	err := prepare(t, "storage")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `'clone_zones' requires at least one storage with "template" artifact`)

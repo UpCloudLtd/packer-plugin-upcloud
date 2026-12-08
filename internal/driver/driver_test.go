@@ -1,6 +1,6 @@
 //go:build !integration
 
-package driver_test
+package driver //nolint:testpackage // tests the unexported request construction
 
 import (
 	"testing"
@@ -8,15 +8,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/UpCloudLtd/packer-plugin-upcloud/internal/driver"
 	"github.com/UpCloudLtd/upcloud-go-api/v8/upcloud/request"
 )
 
 func TestPrepareCreateRequest_StorageActions(t *testing.T) {
 	t.Parallel()
 
-	result := driver.PrepareCreateRequest(&driver.ServerOpts{
-		Storage: []driver.StorageDevice{
+	d := &driver{config: &DriverConfig{}}
+	result := d.prepareCreateRequest(&ServerOpts{
+		Storage: []StorageDevice{
 			{UUID: "source-uuid", Size: 25, Tier: "maxiops"},
 			{Size: 10, Tier: "standard"},
 		},
