@@ -25,6 +25,7 @@ type templateSource struct {
 	title       string
 	titlePrefix string
 	labels      map[string]string
+	from        *upcloud.Storage // the storage the disk was created from, if any
 }
 
 // Run runs the actual step.
@@ -50,7 +51,9 @@ func (s *StepCreateTemplate) Run(ctx context.Context, state multistep.StateBag) 
 		return stepHaltWithError(state, err)
 	}
 
-	result, err := s.createArtifacts(ctx, ui, drv, storages)
+	sources, _ := state.Get("source_storages").([]*upcloud.Storage)
+
+	result, err := s.createArtifacts(ctx, ui, drv, storages, sources)
 	if err != nil {
 		return stepHaltWithError(state, err)
 	}
@@ -58,6 +61,7 @@ func (s *StepCreateTemplate) Run(ctx context.Context, state multistep.StateBag) 
 	state.Put("cleanup_storage_uuids", result.cleanupStorageUUIDs)
 	state.Put("templates", result.artifacts)
 	state.Put("artifact_title_prefixes", result.titlePrefixes)
+	state.Put("artifact_sources", result.sources)
 
 	return multistep.ActionContinue
 }
@@ -70,6 +74,17 @@ type createdArtifacts struct {
 	// titlePrefixes are the title prefixes of the artifacts by their UUID. Artifacts that were
 	// given a full title have no prefix.
 	titlePrefixes map[string]string
+	// sources are the storages the artifacts were created from by the UUID of the artifact.
+	// Artifacts of storages that were created empty have no source.
+	sources map[string]*upcloud.Storage
+}
+
+// record stores the metadata of a created artifact.
+func (c *createdArtifacts) record(artifact *upcloud.Storage, titlePrefix string, source *upcloud.Storage) {
+	c.titlePrefixes[artifact.UUID] = titlePrefix
+	if source != nil {
+		c.sources[artifact.UUID] = source
+	}
 }
 
 // createArtifacts produces the artifact configured for every disk of the builder server: a
@@ -80,14 +95,16 @@ type createdArtifacts struct {
 // Those intermediate clones are only there to be templatized, so they are returned for cleanup.
 // The regular storages are the artifacts themselves, so there is nothing to clean up for them.
 func (s *StepCreateTemplate) createArtifacts(
-	ctx context.Context, ui packer.Ui, drv driver.Driver, storages []upcloud.ServerStorageDevice,
+	ctx context.Context, ui packer.Ui, drv driver.Driver, storages []upcloud.ServerStorageDevice, sources []*upcloud.Storage,
 ) (*createdArtifacts, error) {
+	result := &createdArtifacts{
+		titlePrefixes: map[string]string{},
+		sources:       map[string]*upcloud.Storage{},
+	}
 	var (
-		cleanupStorageUUID []string
-		sources            []templateSource
-		regularStorages    []*upcloud.Storage
+		templateSources []templateSource
+		regularStorages []*upcloud.Storage
 	)
-	titlePrefixes := map[string]string{}
 
 	// evaluated once per build, so that every artifact of the same build shares the same timestamp
 	now := getNowString()
@@ -95,6 +112,11 @@ func (s *StepCreateTemplate) createArtifacts(
 	for i, storage := range storages {
 		title, titlePrefix := s.titleForDisk(i, now)
 		labels := s.labelsForDisk(i)
+
+		var from *upcloud.Storage
+		if i < len(sources) {
+			from = sources[i]
+		}
 
 		artifact := s.artifactForDisk(i)
 		if artifact == ArtifactNone {
@@ -107,35 +129,57 @@ func (s *StepCreateTemplate) createArtifacts(
 				return nil, err
 			}
 			regularStorages = append(regularStorages, clonedStorage)
-			titlePrefixes[clonedStorage.UUID] = titlePrefix
+			result.record(clonedStorage, titlePrefix, from)
 			continue
 		}
 
-		sources = append(sources, templateSource{storageUUID: storage.UUID, title: title, titlePrefix: titlePrefix, labels: labels})
+		template := templateSource{storageUUID: storage.UUID, title: title, titlePrefix: titlePrefix, labels: labels, from: from}
+		templateSources = append(templateSources, template)
 
-		for _, zone := range s.Config.CloneZones {
-			ui.Say(fmt.Sprintf("Cloning storage %q to zone %q...", storage.UUID, zone))
-			clonedTitle := fmt.Sprintf("packer-%s-cloned-disk%d", getNowString(), i+1)
-			clonedStorage, err := drv.CloneStorage(ctx, storage.UUID, zone, clonedTitle, storage.Tier)
-			if err != nil {
-				return nil, fmt.Errorf("failed to clone disk %d: %w", i+1, err)
-			}
-			sources = append(sources, templateSource{storageUUID: clonedStorage.UUID, title: title, titlePrefix: titlePrefix, labels: labels})
-			cleanupStorageUUID = append(cleanupStorageUUID, clonedStorage.UUID)
+		zoneSources, cloned, err := s.cloneToZones(ctx, ui, drv, storage, i, template)
+		if err != nil {
+			return nil, err
 		}
+		templateSources = append(templateSources, zoneSources...)
+		result.cleanupStorageUUIDs = append(result.cleanupStorageUUIDs, cloned...)
 	}
 	ui.Say("Cloning completed...")
 
-	templates, err := s.createTemplates(ctx, ui, drv, sources, titlePrefixes)
+	templates, err := s.createTemplates(ctx, ui, drv, templateSources)
 	if err != nil {
 		return nil, err
 	}
+	for i, template := range templates {
+		result.record(template, templateSources[i].titlePrefix, templateSources[i].from)
+	}
 
-	return &createdArtifacts{
-		artifacts:           append(templates, regularStorages...),
-		cleanupStorageUUIDs: cleanupStorageUUID,
-		titlePrefixes:       titlePrefixes,
-	}, nil
+	result.artifacts = append(result.artifacts, templates...)
+	result.artifacts = append(result.artifacts, regularStorages...)
+	return result, nil
+}
+
+// cloneToZones clones the disk into each of the clone zones, and returns a source to templatize for
+// every clone, like the template source of the disk itself, together with the UUIDs of the clones.
+func (s *StepCreateTemplate) cloneToZones(
+	ctx context.Context, ui packer.Ui, drv driver.Driver, disk upcloud.ServerStorageDevice, diskIndex int, template templateSource,
+) ([]templateSource, []string, error) {
+	var (
+		sources []templateSource
+		cloned  []string
+	)
+	for _, zone := range s.Config.CloneZones {
+		ui.Say(fmt.Sprintf("Cloning storage %q to zone %q...", disk.UUID, zone))
+		clonedTitle := fmt.Sprintf("packer-%s-cloned-disk%d", getNowString(), diskIndex+1)
+		clonedStorage, err := drv.CloneStorage(ctx, disk.UUID, zone, clonedTitle, disk.Tier)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to clone disk %d: %w", diskIndex+1, err)
+		}
+		zoneTemplate := template
+		zoneTemplate.storageUUID = clonedStorage.UUID
+		sources = append(sources, zoneTemplate)
+		cloned = append(cloned, clonedStorage.UUID)
+	}
+	return sources, cloned, nil
 }
 
 // createStorage clones the disk at the given index into a detached regular storage in the build
@@ -158,9 +202,9 @@ func (s *StepCreateTemplate) createStorage(
 	return clonedStorage, nil
 }
 
-// createTemplates templatizes the sources, and records the prefixes of the created templates.
+// createTemplates templatizes the sources, and returns the templates in the order of the sources.
 func (s *StepCreateTemplate) createTemplates(
-	ctx context.Context, ui packer.Ui, drv driver.Driver, sources []templateSource, titlePrefixes map[string]string,
+	ctx context.Context, ui packer.Ui, drv driver.Driver, sources []templateSource,
 ) ([]*upcloud.Storage, error) {
 	templates := make([]*upcloud.Storage, 0, len(sources))
 
@@ -172,7 +216,6 @@ func (s *StepCreateTemplate) createTemplates(
 		}
 
 		templates = append(templates, t)
-		titlePrefixes[t.UUID] = source.titlePrefix
 		ui.Say(fmt.Sprintf("Template for storage %q created...", source.storageUUID))
 	}
 

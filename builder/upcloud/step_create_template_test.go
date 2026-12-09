@@ -211,3 +211,41 @@ func TestStepCreateTemplate_Labels(t *testing.T) {
 		"clone-1":             {"disk": "data"},
 	}, d.labels)
 }
+
+func TestStepCreateTemplate_ArtifactSources(t *testing.T) {
+	t.Parallel()
+
+	d := &createTemplateDriver{disks: []string{"disk-1", "disk-2", "disk-3"}}
+	state := new(multistep.BasicStateBag)
+	state.Put("server_uuid", "server-uuid")
+	state.Put("ui", &packer.MockUi{})
+	state.Put("driver", driver.Driver(d))
+	// the boot disk and the last disk have a source, the one in the middle was created empty
+	state.Put("source_storages", []*upcloudapi.Storage{{UUID: "boot-source"}, nil, {UUID: "data-source"}})
+
+	step := &upcloud.StepCreateTemplate{Config: &upcloud.Config{
+		Zone:       "fi-hel1",
+		CloneZones: []string{"nl-ams1"},
+		Storage: []upcloud.Storage{
+			{Artifact: upcloud.ArtifactTemplate},
+			{Artifact: upcloud.ArtifactTemplate},
+			{Artifact: upcloud.ArtifactStorage},
+		},
+	}}
+
+	require.Equal(t, multistep.ActionContinue, step.Run(context.Background(), state))
+
+	sources, ok := state.Get("artifact_sources").(map[string]*upcloudapi.Storage)
+	require.True(t, ok)
+
+	// the templates of the zone clones come from the same source as the template of the disk
+	got := map[string]string{}
+	for uuid, source := range sources {
+		got[uuid] = source.UUID
+	}
+	assert.Equal(t, map[string]string{
+		"template-of-disk-1":  "boot-source",
+		"template-of-clone-0": "boot-source",
+		"clone-2":             "data-source",
+	}, got)
+}
