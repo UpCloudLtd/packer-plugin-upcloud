@@ -76,8 +76,10 @@ func TestArtifact_Metadata(t *testing.T) {
 			TemplatePrefix: "prefix",
 		},
 		StateData: map[string]interface{}{
-			"source_template_title": "source-title",
-			"source_template_uuid":  "source-uuid",
+			"source_storages": map[string]*upcloud.Storage{
+				"some-uuid":       {UUID: "source-uuid", Title: "source-title"},
+				"some-other-uuid": {UUID: "source-uuid", Title: "source-title"},
+			},
 		},
 	}
 	result := a.State(image.ArtifactStateURI)
@@ -150,4 +152,36 @@ func TestArtifact_Metadata_TitlePrefixes(t *testing.T) {
 	}
 	assert.Equal(t, "my-prefix", got[0].Labels["name_prefix"])
 	assert.Empty(t, got[1].Labels["name_prefix"])
+}
+
+func TestArtifact_Metadata_SourcePerArtifact(t *testing.T) {
+	t.Parallel()
+	a := &Artifact{
+		Templates: []*upcloud.Storage{
+			{UUID: "boot-uuid"},
+			{UUID: "data-uuid"},
+			{UUID: "empty-uuid"},
+		},
+		config: &Config{},
+		StateData: map[string]interface{}{
+			"source_storages": map[string]*upcloud.Storage{
+				"boot-uuid": {UUID: "boot-source-uuid", Title: "boot-source"},
+				"data-uuid": {UUID: "data-source-uuid", Title: "data-source"},
+			},
+		},
+	}
+
+	got, ok := a.State(image.ArtifactStateURI).([]*image.Image)
+	if !ok {
+		t.Fatalf("Expected []*image.Image, got %T", a.State(image.ArtifactStateURI))
+	}
+	assert.Equal(t, "boot-source-uuid", got[0].SourceImageID)
+	assert.Equal(t, "boot-source", got[0].Labels["source"])
+	assert.Equal(t, "data-source-uuid", got[1].SourceImageID)
+	assert.Equal(t, "data-source-uuid", got[1].Labels["source_id"])
+
+	// an artifact of a storage that was created empty has no source to claim
+	assert.Empty(t, got[2].SourceImageID)
+	assert.NotContains(t, got[2].Labels, "source_id")
+	assert.NotContains(t, got[2].Labels, "source")
 }

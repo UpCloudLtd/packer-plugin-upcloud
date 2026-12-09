@@ -79,12 +79,13 @@ func convertNetworkTypes(rawNetworking []NetworkInterface) []request.CreateServe
 	return networking
 }
 
-func convertStorage(rawStorage []Storage, bootUUID string) []driver.StorageDevice {
+func convertStorage(rawStorage []Storage, sources []*upcloud.Storage) []driver.StorageDevice {
 	storage := make([]driver.StorageDevice, 0, len(rawStorage))
 	for i, s := range rawStorage {
+		// the source can be resolved from something else than the UUID, e.g. the storage name
 		uuid := s.UUID
-		if i == 0 {
-			uuid = bootUUID
+		if sources[i] != nil {
+			uuid = sources[i].UUID
 		}
 		storage = append(storage, driver.StorageDevice{
 			UUID: uuid,

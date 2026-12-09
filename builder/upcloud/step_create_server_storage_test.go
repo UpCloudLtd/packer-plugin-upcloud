@@ -66,8 +66,7 @@ func TestStepCreateServer_EmptyBootStorageHasNoSource(t *testing.T) {
 	require.Len(t, d.serverOpts.Storage, 1)
 	assert.Empty(t, d.serverOpts.Storage[0].UUID)
 	assert.Equal(t, 10, d.serverOpts.Storage[0].Size)
-	_, hasSource := state.GetOk("source_template_uuid")
-	assert.False(t, hasSource)
+	assert.Equal(t, []*upcloud.Storage{nil}, sourcesInState(t, state))
 }
 
 func TestStepCreateServer_ClonedBootStorageIsLookedUp(t *testing.T) {
@@ -81,7 +80,32 @@ func TestStepCreateServer_ClonedBootStorageIsLookedUp(t *testing.T) {
 	require.Len(t, d.serverOpts.Storage, 2)
 	assert.Equal(t, "source-uuid", d.serverOpts.Storage[0].UUID)
 	assert.Empty(t, d.serverOpts.Storage[1].UUID)
-	assert.Equal(t, "source-uuid", state.Get("source_template_uuid"))
+
+	// the empty storage has no source
+	sources := sourcesInState(t, state)
+	require.Len(t, sources, 2)
+	assert.Equal(t, "source-uuid", sources[0].UUID)
+	assert.Nil(t, sources[1])
+}
+
+func TestStepCreateServer_EverySourceIsLookedUp(t *testing.T) {
+	t.Parallel()
+
+	d, state := runCreateServer(t, &Config{
+		Storage: []Storage{{Size: 10}, {UUID: "data-source-uuid"}, {UUID: "other-source-uuid", Size: 20}},
+	})
+
+	assert.Equal(t, 2, d.storageCalls)
+	require.Len(t, d.serverOpts.Storage, 3)
+	assert.Empty(t, d.serverOpts.Storage[0].UUID)
+	assert.Equal(t, "data-source-uuid", d.serverOpts.Storage[1].UUID)
+	assert.Equal(t, "other-source-uuid", d.serverOpts.Storage[2].UUID)
+
+	sources := sourcesInState(t, state)
+	require.Len(t, sources, 3)
+	assert.Nil(t, sources[0])
+	assert.Equal(t, "data-source-uuid", sources[1].UUID)
+	assert.Equal(t, "other-source-uuid", sources[2].UUID)
 }
 
 func TestStepCreateServer_StorageNameIsLookedUp(t *testing.T) {
@@ -93,5 +117,15 @@ func TestStepCreateServer_StorageNameIsLookedUp(t *testing.T) {
 	})
 
 	assert.Equal(t, 1, d.storageCalls)
-	assert.Equal(t, "legacy-template", state.Get("source_template_title"))
+	sources := sourcesInState(t, state)
+	require.Len(t, sources, 1)
+	assert.Equal(t, "legacy-template", sources[0].Title)
+}
+
+func sourcesInState(t *testing.T, state multistep.StateBag) []*upcloud.Storage {
+	t.Helper()
+
+	sources, ok := state.Get("source_storages").([]*upcloud.Storage)
+	require.True(t, ok)
+	return sources
 }
