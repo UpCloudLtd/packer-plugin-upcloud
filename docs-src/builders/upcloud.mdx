@@ -30,6 +30,10 @@ The upcloud builder is used to generate storage templates on UpCloud.
 
 @include 'builder/upcloud/Config-not-required.mdx'
 
+#### Storage object (Storage)
+
+@include 'builder/upcloud/Storage-not-required.mdx'
+
 #### Network Interfaces object (NetworkInterface)
 
 @include 'builder/upcloud/NetworkInterface-not-required.mdx'
@@ -72,4 +76,24 @@ This template uses `network_interfaces` to define network interfaces to be used 
 #### Private network interfaces
 ```hcl
 @include 'config/builder/upcloud/interfaces_private.pkr.hcl'
+```
+
+#### Storage artifacts instead of templates
+By default the build produces a storage template of every disk. Setting `artifact = "storage"` in
+a `storage` block produces a detached regular storage of that disk instead. Unlike a template,
+which can only be cloned inside the zone it was created in, a regular storage can be cloned into
+any zone, which makes it a fit for a single set of artifacts that has to serve servers in several
+zones. `clone_zones` only applies to the disks that produce templates.
+```hcl
+@include 'config/builder/upcloud/storage_artifact.pkr.hcl'
+```
+
+#### Multiple storage devices
+This template uses one `storage` block per disk to attach a second, empty disk to the builder
+server. Omit `uuid` and specify `size` to create an empty disk rather than clone an existing one.
+By default a template is created for every disk, so the build produces one template per disk; use
+the `artifact` option of a `storage` block to change that. Use the `title` or `title_prefix` option
+to set the title of the artifact.
+```hcl
+@include 'config/builder/upcloud/storage.pkr.hcl'
 ```

@@ -1,4 +1,4 @@
-//go:generate packer-sdc mapstructure-to-hcl2 -type Config,NetworkInterface,IPAddress
+//go:generate packer-sdc mapstructure-to-hcl2 -type Config,NetworkInterface,IPAddress,Storage
 //go:generate packer-sdc struct-markdown
 package upcloud
 
@@ -23,6 +23,7 @@ type InterfaceType string
 
 const (
 	DefaultTemplatePrefix                 = "custom-image"
+	DefaultTitlePrefix                    = "packer-build"
 	DefaultSSHUsername                    = "root"
 	DefaultCommunicator                   = "ssh"
 	DefaultStorageSize                    = 25
@@ -33,6 +34,14 @@ const (
 	InterfaceTypePrivate    InterfaceType = upcloud.IPAddressAccessPrivate
 	MaxTemplateNameLength                 = 40
 	MaxTemplatePrefixLength               = 40
+
+	// ArtifactTemplate produces a storage template.
+	ArtifactTemplate = "template"
+	// ArtifactStorage produces a detached regular storage.
+	ArtifactStorage = "storage"
+	// ArtifactNone produces nothing, e.g. for a disk that only exists to support the build.
+	ArtifactNone    = "none"
+	DefaultArtifact = ArtifactTemplate
 )
 
 // for config type conversion.
@@ -45,6 +54,43 @@ type NetworkInterface struct {
 
 	// Network UUID when connecting private network
 	Network string `mapstructure:"network,omitempty"`
+}
+
+// Storage describes a storage device to create or clone onto the builder server.
+type Storage struct {
+	// The UUID of the storage you want to clone. Omit it to create an empty storage.
+	UUID string `mapstructure:"uuid"`
+
+	// The storage size in gigabytes. Required for an empty storage; otherwise defaults to
+	// the size of the source storage. A cloned storage can only be grown, never shrunk.
+	Size int `mapstructure:"size"`
+
+	// The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
+	// Defaults to `maxiops`.
+	Tier string `mapstructure:"tier"`
+
+	// The title to give the artifact created out of this disk. It cannot be used in conjunction
+	// with `title_prefix`.
+	Title string `mapstructure:"title"`
+
+	// The prefix to use for the title of the artifact created out of this disk. The title will be
+	// the prefix followed by a timestamp. Defaults to `packer-build` when a single storage is defined,
+	// and to `packer-build-diskN` otherwise, where `N` is the position of the storage.
+	// You can use this option to easily differentiate between different artifacts.
+	TitlePrefix string `mapstructure:"title_prefix"`
+
+	// Labels to configure for the artifact created out of this disk, be it a template or a
+	// storage.
+	Labels map[string]string `mapstructure:"labels"`
+
+	// What the build produces out of this disk of the builder server. Available options are
+	// `template`, `storage` and `none`. Defaults to `template`.
+	//
+	// A `template` is a storage of type template, ready to be used as the source of a new
+	// server. A `storage` is a detached regular storage, which is not usable as a server
+	// template directly, but can be cloned into any zone. With `none`, nothing is created out
+	// of the disk, so at least one of the disks must have another artifact.
+	Artifact string `mapstructure:"artifact"`
 }
 
 type IPAddress struct {
@@ -79,35 +125,63 @@ type Config struct {
 
 	// The UUID of the storage you want to use as a template when creating the server.
 	//
-	// Optionally use `storage_name` parameter to find matching storage
-	StorageUUID string `mapstructure:"storage_uuid" required:"true"`
+	// Optionally use `storage_name` parameter to find matching storage.
+	//
+	// Deprecated: use a `storage` block instead. Cannot be used together with `storage` blocks.
+	StorageUUID string `mapstructure:"storage_uuid"`
 
 	// The name of the storage that will be used to find the first matching storage in the list of existing templates.
 	//
 	// Note that `storage_uuid` parameter has higher priority. You should use either `storage_uuid` or `storage_name` for not strict matching (e.g "ubuntu server 24.04").
+	//
+	// Deprecated: use a `storage` block instead. Cannot be used together with `storage` blocks.
 	StorageName string `mapstructure:"storage_name"`
 
 	// The prefix to use for the generated template title. Defaults to `custom-image`.
 	// You can use this option to easily differentiate between different templates.
+	//
+	// Deprecated: use the `title_prefix` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 	TemplatePrefix string `mapstructure:"template_prefix"`
 
 	// Similarly to `template_prefix`, but this will allow you to set the full template name and not just the prefix.
 	// Defaults to an empty string, meaning the name will be the storage title.
 	// You can use this option to easily differentiate between different templates.
 	// It cannot be used in conjunction with the prefix setting.
+	//
+	// Deprecated: use the `title` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 	TemplateName string `mapstructure:"template_name"`
 
 	// Labels to configure for the template.
+	//
+	// Deprecated: use the `labels` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 	TemplateLabels map[string]string `mapstructure:"template_labels"`
 
 	// The storage size in gigabytes. Defaults to `25`.
 	// Changing this value is useful if you aim to build a template for larger server configurations where the preconfigured server disk is larger than 25 GB.
 	// The operating system disk can also be later extended if needed. Note that Windows templates require large storage size, than default 25 Gb.
+	//
+	// Deprecated: use the `size` option of a `storage` block instead.
 	StorageSize int `mapstructure:"storage_size"`
 
 	// The storage tier to use. Available options are `maxiops`, `archive`, and `standard`. Defaults to `maxiops`.
 	// For most production workloads, MaxIOPS is recommended for best performance.
+	//
+	// Deprecated: use the `tier` option of a `storage` block instead.
 	StorageTier string `mapstructure:"storage_tier"`
+
+	// The storages to create or clone onto the builder server, one `storage` block per disk.
+	// Disks are attached in the order given, so the first block is the disk the server boots
+	// from. An empty boot disk has no operating system and cannot normally be used to connect
+	// to the server.
+	//
+	// An artifact is created for every disk of the builder server, so this also controls how
+	// many artifacts the build produces. Use several blocks to build artifacts for a
+	// multi-disk server, e.g. one whose data volume lives on a separate disk.
+	//
+	// When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size`, `storage_tier`,
+	// `template_name`, `template_prefix` and `template_labels` options describe the single storage to clone. They
+	// cannot be combined with `storage` blocks.
+	Storage []Storage `mapstructure:"storage"`
 
 	// The amount of time to wait for resource state changes. Defaults to `20m`.
 	Timeout time.Duration `mapstructure:"state_timeout_duration"`
@@ -115,7 +189,9 @@ type Config struct {
 	// The amount of time to wait after booting the server. Defaults to '0s'
 	BootWait time.Duration `mapstructure:"boot_wait"`
 
-	// The array of extra zones (locations) where created templates should be cloned.
+	// The array of extra zones (locations) where created templates should be cloned. Only applies
+	// to the storages with the `template` artifact.
+	//
 	// Note that default `state_timeout_duration` is not enough for cloning, better to increase a value depending on storage size.
 	CloneZones []string `mapstructure:"clone_zones"`
 
@@ -127,6 +203,9 @@ type Config struct {
 
 	// Path to SSH Public Key that will be used for provisioning.
 	SSHPublicKeyPath string `mapstructure:"ssh_public_key_path"`
+
+	// legacyStorage is set when the storage was built from the deprecated single-storage options
+	legacyStorage bool
 
 	ctx interpolate.Context
 }
@@ -157,6 +236,10 @@ func (c *Config) Prepare(raws ...interface{}) ([]string, error) {
 		return nil, err
 	}
 
+	if errs := c.validateDeprecatedStorage(); errs != nil {
+		return nil, errs
+	}
+
 	c.SetDefaults()
 
 	if errs := c.validate(); errs != nil && len(errs.Errors) > 0 {
@@ -168,7 +251,8 @@ func (c *Config) Prepare(raws ...interface{}) ([]string, error) {
 
 // setDefaults sets default values for configuration fields.
 func (c *Config) SetDefaults() {
-	if c.TemplatePrefix == "" && len(c.TemplateName) == 0 {
+	// the deprecated template title options are used as the defaults of the single storage only
+	if len(c.Storage) == 0 && c.TemplatePrefix == "" && len(c.TemplateName) == 0 {
 		c.TemplatePrefix = DefaultTemplatePrefix
 	}
 
@@ -178,6 +262,32 @@ func (c *Config) SetDefaults() {
 
 	if c.StorageTier == "" {
 		c.StorageTier = DefaultStorageTier
+	}
+
+	// Deprecated single-storage configuration: it describes the disk the server boots from, so
+	// it becomes the first storage. Kept so that existing templates keep working unchanged.
+	if len(c.Storage) == 0 && (c.StorageUUID != "" || c.StorageName != "") {
+		c.legacyStorage = true
+		c.Storage = []Storage{{
+			UUID:        c.StorageUUID,
+			Size:        c.StorageSize,
+			Tier:        c.StorageTier,
+			Title:       c.TemplateName,
+			TitlePrefix: c.TemplatePrefix,
+			Labels:      c.TemplateLabels,
+		}}
+	}
+
+	for i := range c.Storage {
+		if c.Storage[i].Tier == "" {
+			c.Storage[i].Tier = DefaultStorageTier
+		}
+		if c.Storage[i].Title == "" && c.Storage[i].TitlePrefix == "" {
+			c.Storage[i].TitlePrefix = defaultTitlePrefix(i, len(c.Storage))
+		}
+		if c.Storage[i].Artifact == "" {
+			c.Storage[i].Artifact = DefaultArtifact
+		}
 	}
 
 	if c.Timeout == 0 {
@@ -191,6 +301,18 @@ func (c *Config) SetDefaults() {
 	if c.Comm.Type == "ssh" && c.Comm.SSHUsername == "" {
 		c.Comm.SSHUsername = DefaultSSHUsername
 	}
+}
+
+// defaultTitlePrefix returns the default title prefix of the storage at the given index. It is
+// only used with 'storage' blocks; the deprecated single-storage options default to
+// DefaultTemplatePrefix. Unless
+// there is only one storage, the prefix gets a "-diskN" suffix, since artifacts created from the
+// same server would otherwise be indistinguishable.
+func defaultTitlePrefix(index, storageCount int) string {
+	if storageCount == 1 {
+		return DefaultTitlePrefix
+	}
+	return fmt.Sprintf("%s-disk%d", DefaultTitlePrefix, index+1)
 }
 
 // validate validates the configuration and returns any errors.
@@ -207,9 +329,9 @@ func (c *Config) validate() *packer.MultiError {
 		)
 	}
 
-	if c.StorageUUID == "" && c.StorageName == "" {
+	if len(c.Storage) == 0 {
 		errs = packer.MultiErrorAppend(
-			errs, errors.New("'storage_uuid' or 'storage_name' must be specified"),
+			errs, errors.New("at least one 'storage' block must be specified"),
 		)
 	}
 
@@ -221,6 +343,17 @@ func (c *Config) validate() *packer.MultiError {
 	// Validate network interfaces
 	if networkErrs := c.validateNetworkInterfaces(); networkErrs != nil {
 		errs = packer.MultiErrorAppend(errs, networkErrs.Errors...)
+	}
+
+	// Validate storage devices
+	if storageErrs := c.validateStorage(); storageErrs != nil {
+		errs = packer.MultiErrorAppend(errs, storageErrs.Errors...)
+	}
+
+	if len(c.CloneZones) > 0 && !c.hasArtifact(ArtifactTemplate) {
+		errs = packer.MultiErrorAppend(
+			errs, fmt.Errorf("'clone_zones' requires at least one storage with %q artifact", ArtifactTemplate),
+		)
 	}
 
 	return errs
@@ -262,6 +395,95 @@ func (c *Config) SetEnv() error {
 	c.Password = creds.Password
 	c.Token = creds.Token
 	return nil
+}
+
+// validateDeprecatedStorage rejects configurations that mix the deprecated single-storage options
+// with 'storage' blocks. It has to run before the defaults are set, as they fill in some of the
+// deprecated options.
+func (c *Config) validateDeprecatedStorage() *packer.MultiError {
+	if len(c.Storage) == 0 {
+		return nil
+	}
+
+	var errs *packer.MultiError
+	for _, option := range []struct {
+		name string
+		set  bool
+	}{
+		{"storage_uuid", c.StorageUUID != ""},
+		{"storage_name", c.StorageName != ""},
+		{"storage_size", c.StorageSize != 0},
+		{"storage_tier", c.StorageTier != ""},
+		{"template_name", c.TemplateName != ""},
+		{"template_prefix", c.TemplatePrefix != ""},
+		{"template_labels", len(c.TemplateLabels) > 0},
+	} {
+		if option.set {
+			errs = packer.MultiErrorAppend(errs, fmt.Errorf("deprecated '%s' cannot be used together with 'storage' blocks", option.name))
+		}
+	}
+
+	return errs
+}
+
+// hasArtifact returns true if any of the storages is configured to produce the given artifact.
+func (c *Config) hasArtifact(artifact string) bool {
+	for _, storage := range c.Storage {
+		if storage.Artifact == artifact {
+			return true
+		}
+	}
+	return false
+}
+
+// validateStorageTitle checks the title configuration of a storage.
+func validateStorageTitle(index int, storage Storage) *packer.MultiError {
+	var errs *packer.MultiError
+
+	if storage.Title != "" && storage.TitlePrefix != "" {
+		errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: you can either use 'title_prefix' or 'title'", index))
+	}
+
+	return errs
+}
+
+// validateStorage checks storage device configuration.
+func (c *Config) validateStorage() *packer.MultiError {
+	var errs *packer.MultiError
+	producesArtifact := false
+
+	for i, storage := range c.Storage {
+		if storage.UUID != "" {
+			if _, err := uuid.Parse(storage.UUID); err != nil {
+				errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: invalid storage UUID '%s'", i, storage.UUID))
+			}
+		} else if storage.Size == 0 {
+			errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: 'size' must be specified for an empty storage", i))
+		}
+
+		if storage.Size < 0 {
+			errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: 'size' must not be negative", i))
+		}
+
+		// the deprecated options that the storage was built from are validated as such
+		if titleErrs := validateStorageTitle(i, storage); !c.legacyStorage && titleErrs != nil {
+			errs = packer.MultiErrorAppend(errs, titleErrs.Errors...)
+		}
+
+		switch storage.Artifact {
+		case ArtifactTemplate, ArtifactStorage:
+			producesArtifact = true
+		case ArtifactNone:
+		default:
+			errs = packer.MultiErrorAppend(errs, fmt.Errorf("storage %d: 'artifact' must be one of %q, %q or %q, got %q", i, ArtifactTemplate, ArtifactStorage, ArtifactNone, storage.Artifact))
+		}
+	}
+
+	if len(c.Storage) > 0 && !producesArtifact && errs == nil {
+		errs = packer.MultiErrorAppend(errs, fmt.Errorf("at least one 'storage' block must have 'artifact' other than %q", ArtifactNone))
+	}
+
+	return errs
 }
 
 // validateNetworkInterfaces checks network interface configuration.

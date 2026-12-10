@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/packer-plugin-sdk/multistep"
 	"github.com/hashicorp/packer-plugin-sdk/packer"
 
+	"github.com/UpCloudLtd/packer-plugin-upcloud/internal/driver"
 	"github.com/UpCloudLtd/upcloud-go-api/v8/upcloud"
 	"github.com/UpCloudLtd/upcloud-go-api/v8/upcloud/request"
 )
@@ -76,6 +77,23 @@ func convertNetworkTypes(rawNetworking []NetworkInterface) []request.CreateServe
 		})
 	}
 	return networking
+}
+
+func convertStorage(rawStorage []Storage, sources []*upcloud.Storage) []driver.StorageDevice {
+	storage := make([]driver.StorageDevice, 0, len(rawStorage))
+	for i, s := range rawStorage {
+		// the source can be resolved from something else than the UUID, e.g. the storage name
+		uuid := s.UUID
+		if sources[i] != nil {
+			uuid = sources[i].UUID
+		}
+		storage = append(storage, driver.StorageDevice{
+			UUID: uuid,
+			Size: s.Size,
+			Tier: s.Tier,
+		})
+	}
+	return storage
 }
 
 func contextWithDefaultTimeout() (context.Context, context.CancelFunc) {

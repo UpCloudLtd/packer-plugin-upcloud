@@ -3,6 +3,7 @@
 package upcloud_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -153,7 +154,7 @@ func TestConfig_Prepare_MissingStorage(t *testing.T) {
 
 	warns, err := c.Prepare(raws...)
 	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "'storage_uuid' or 'storage_name' must be specified")
+	assert.Contains(t, err.Error(), "at least one 'storage' block must be specified")
 	assert.Empty(t, warns)
 }
 
@@ -586,4 +587,542 @@ func TestConfig_validateNetworkInterfaces(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfig_Prepare_LegacyStorageFieldsBecomeTheFirstStorage(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	raws := []interface{}{
+		map[string]interface{}{
+			"username":     "testuser",
+			"password":     "testpass",
+			"zone":         "fi-hel1",
+			"storage_uuid": "01000000-0000-4000-8000-000030060200",
+			"storage_size": 50,
+			"storage_tier": "standard",
+		},
+	}
+
+	warns, err := c.Prepare(raws...)
+	assert.NoError(t, err)
+	assert.Empty(t, warns)
+
+	// the deprecated single-storage options describe the disk the server boots from
+	require.Len(t, c.Storage, 1)
+	assert.Equal(t, "01000000-0000-4000-8000-000030060200", c.Storage[0].UUID)
+	assert.Equal(t, 50, c.Storage[0].Size)
+	assert.Equal(t, "standard", c.Storage[0].Tier)
+}
+
+func TestConfig_Prepare_LegacyStorageNameBecomesTheFirstStorage(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	raws := []interface{}{
+		map[string]interface{}{
+			"username":     "testuser",
+			"password":     "testpass",
+			"zone":         "fi-hel1",
+			"storage_name": "ubuntu server 24.04",
+		},
+	}
+
+	warns, err := c.Prepare(raws...)
+	assert.NoError(t, err)
+	assert.Empty(t, warns)
+
+	// no UUID yet: it is resolved from the name at build time
+	require.Len(t, c.Storage, 1)
+	assert.Empty(t, c.Storage[0].UUID)
+	assert.Equal(t, 25, c.Storage[0].Size)
+	assert.Equal(t, "maxiops", c.Storage[0].Tier)
+}
+
+func TestConfig_Prepare_StorageBlocksCannotBeCombinedWithLegacyFields(t *testing.T) {
+	t.Parallel()
+	for _, option := range []struct {
+		name  string
+		value interface{}
+	}{
+		{"storage_uuid", "01000000-0000-4000-8000-000030060200"},
+		{"storage_name", "ubuntu server 24.04"},
+		{"storage_size", 50},
+		{"storage_tier", "standard"},
+		{"template_name", "my-template"},
+		{"template_prefix", "my-prefix"},
+		{"template_labels", map[string]string{"a": "b"}},
+	} {
+		t.Run(option.name, func(t *testing.T) {
+			t.Parallel()
+			c := &upcloud.Config{}
+			raws := []interface{}{
+				map[string]interface{}{
+					"username":  "testuser",
+					"password":  "testpass",
+					"zone":      "fi-hel1",
+					option.name: option.value,
+					"storage": []map[string]interface{}{
+						{"uuid": "01000000-0000-4000-8000-000030060201"},
+					},
+				},
+			}
+
+			_, err := c.Prepare(raws...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), option.name)
+		})
+	}
+}
+
+func TestConfig_Prepare_StorageBlocks(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	raws := []interface{}{
+		map[string]interface{}{
+			"username": "testuser",
+			"password": "testpass",
+			"zone":     "fi-hel1",
+			"storage": []map[string]interface{}{
+				{"uuid": "01000000-0000-4000-8000-000030060201", "size": 50},
+				{"uuid": "01000000-0000-4000-8000-000030060202", "tier": "archive"},
+			},
+		},
+	}
+
+	warns, err := c.Prepare(raws...)
+	assert.NoError(t, err)
+	assert.Empty(t, warns)
+
+	require.Len(t, c.Storage, 2)
+	assert.Equal(t, "01000000-0000-4000-8000-000030060201", c.Storage[0].UUID)
+	assert.Equal(t, 50, c.Storage[0].Size)
+	assert.Equal(t, "maxiops", c.Storage[0].Tier)
+	assert.Equal(t, "01000000-0000-4000-8000-000030060202", c.Storage[1].UUID)
+	assert.Zero(t, c.Storage[1].Size)
+	assert.Equal(t, "archive", c.Storage[1].Tier)
+}
+
+func TestConfig_Prepare_Storage_DefaultTier(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	raws := []interface{}{
+		map[string]interface{}{
+			"username": "testuser",
+			"password": "testpass",
+			"zone":     "fi-hel1",
+			"storage": []map[string]interface{}{
+				{"uuid": "01000000-0000-4000-8000-000030060201"},
+			},
+		},
+	}
+
+	_, err := c.Prepare(raws...)
+	assert.NoError(t, err)
+
+	require.Len(t, c.Storage, 1)
+	assert.Equal(t, "maxiops", c.Storage[0].Tier)
+}
+
+func TestConfig_validateStorage(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		storage        []upcloud.Storage
+		expectError    bool
+		errorSubstring string
+	}{
+		{
+			name:           "no storage at all",
+			storage:        nil,
+			expectError:    true,
+			errorSubstring: "at least one 'storage' block must be specified",
+		},
+		{
+			name:           "empty storage slice",
+			storage:        []upcloud.Storage{},
+			expectError:    true,
+			errorSubstring: "at least one 'storage' block must be specified",
+		},
+		{
+			name: "valid storage",
+			storage: []upcloud.Storage{
+				{UUID: "01000000-0000-4000-8000-000030060201", Size: 50, Tier: "maxiops"},
+			},
+			expectError: false,
+		},
+		{
+			name: "several valid storages",
+			storage: []upcloud.Storage{
+				{UUID: "01000000-0000-4000-8000-000030060201"},
+				{UUID: "01000000-0000-4000-8000-000030060202", Size: 50},
+			},
+			expectError: false,
+		},
+		{
+			name: "empty boot storage",
+			storage: []upcloud.Storage{
+				{Size: 50},
+			},
+		},
+		{
+			name: "empty additional storage",
+			storage: []upcloud.Storage{
+				{UUID: "01000000-0000-4000-8000-000030060201"},
+				{Size: 10},
+			},
+		},
+		{
+			name: "empty storage without size",
+			storage: []upcloud.Storage{
+				{UUID: "01000000-0000-4000-8000-000030060201"},
+				{},
+			},
+			expectError:    true,
+			errorSubstring: "storage 1: 'size' must be specified for an empty storage",
+		},
+		{
+			name: "invalid storage uuid",
+			storage: []upcloud.Storage{
+				{UUID: "not-a-uuid"},
+			},
+			expectError:    true,
+			errorSubstring: "storage 0: invalid storage UUID 'not-a-uuid'",
+		},
+		{
+			name: "negative size",
+			storage: []upcloud.Storage{
+				{UUID: "01000000-0000-4000-8000-000030060201", Size: -1},
+			},
+			expectError:    true,
+			errorSubstring: "storage 0: 'size' must not be negative",
+		},
+		{
+			name: "negative empty storage size",
+			storage: []upcloud.Storage{
+				{Size: -1},
+			},
+			expectError:    true,
+			errorSubstring: "storage 0: 'size' must not be negative",
+		},
+		{
+			name: "error reports the offending index",
+			storage: []upcloud.Storage{
+				{UUID: "01000000-0000-4000-8000-000030060201"},
+				{UUID: "not-a-uuid"},
+			},
+			expectError:    true,
+			errorSubstring: "storage 1: invalid storage UUID",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c := &upcloud.Config{
+				Username: "testuser",
+				Password: "testpass",
+				Zone:     "fi-hel1",
+				Storage:  tt.storage,
+			}
+
+			_, err := c.Prepare(map[string]interface{}{})
+
+			if tt.expectError {
+				assert.Error(t, err, "expected validation errors")
+				if tt.errorSubstring != "" {
+					assert.Contains(t, err.Error(), tt.errorSubstring)
+				}
+			} else {
+				assert.NoError(t, err, "unexpected validation errors")
+			}
+		})
+	}
+}
+
+func TestConfig_Prepare_StorageArtifact(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		artifact       interface{}
+		expected       string
+		errorSubstring string
+	}{
+		{
+			name:     "defaults to template",
+			artifact: nil,
+			expected: "template",
+		},
+		{
+			name:     "explicit template",
+			artifact: "template",
+			expected: "template",
+		},
+		{
+			name:     "storage",
+			artifact: "storage",
+			expected: "storage",
+		},
+		{
+			name:           "none only",
+			artifact:       "none",
+			errorSubstring: `at least one 'storage' block must have 'artifact' other than "none"`,
+		},
+		{
+			name:           "unknown artifact",
+			artifact:       "snapshot",
+			errorSubstring: `storage 0: 'artifact' must be one of "template", "storage" or "none", got "snapshot"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			block := map[string]interface{}{"uuid": "01000000-0000-4000-8000-000030060200"}
+			if tt.artifact != nil {
+				block["artifact"] = tt.artifact
+			}
+
+			c := &upcloud.Config{}
+			_, err := c.Prepare(map[string]interface{}{
+				"username": "testuser",
+				"password": "testpass",
+				"zone":     "fi-hel1",
+				"storage":  []map[string]interface{}{block},
+			})
+
+			if tt.errorSubstring != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.errorSubstring)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, c.Storage, 1)
+			assert.Equal(t, tt.expected, c.Storage[0].Artifact)
+		})
+	}
+}
+
+func TestConfig_Prepare_StorageArtifactNoneWithOtherArtifact(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username": "testuser",
+		"password": "testpass",
+		"zone":     "fi-hel1",
+		"storage": []map[string]interface{}{
+			{"uuid": "01000000-0000-4000-8000-000030060200"},
+			{"size": 10, "artifact": "none"},
+		},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 2)
+	assert.Equal(t, "template", c.Storage[0].Artifact)
+	assert.Equal(t, "none", c.Storage[1].Artifact)
+}
+
+func TestConfig_Prepare_LegacyStorageProducesTemplate(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username":     "testuser",
+		"password":     "testpass",
+		"zone":         "fi-hel1",
+		"storage_uuid": "01000000-0000-4000-8000-000030060200",
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 1)
+	assert.Equal(t, "template", c.Storage[0].Artifact)
+}
+
+func TestConfig_Prepare_CloneZonesRequireTemplateArtifact(t *testing.T) {
+	t.Parallel()
+	prepare := func(t *testing.T, artifacts ...string) error {
+		t.Helper()
+		blocks := make([]map[string]interface{}, 0, len(artifacts))
+		for _, artifact := range artifacts {
+			blocks = append(blocks, map[string]interface{}{"size": 10, "artifact": artifact})
+		}
+
+		c := &upcloud.Config{}
+		_, err := c.Prepare(map[string]interface{}{
+			"username":    "testuser",
+			"password":    "testpass",
+			"zone":        "fi-hel1",
+			"clone_zones": []string{"nl-ams1"},
+			"storage":     blocks,
+		})
+		if err != nil {
+			return fmt.Errorf("prepare config: %w", err)
+		}
+		return nil
+	}
+
+	err := prepare(t, "storage")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `'clone_zones' requires at least one storage with "template" artifact`)
+
+	// the zones apply to the disks that produce templates
+	assert.NoError(t, prepare(t, "template", "storage"))
+}
+
+func TestConfig_Prepare_TemplateArtifactAllowsCloneZones(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	raws := []interface{}{
+		map[string]any{
+			"username":     "testuser",
+			"password":     "testpass",
+			"zone":         "fi-hel1",
+			"storage_uuid": "01000000-0000-4000-8000-000030060200",
+			"clone_zones":  []string{"nl-ams1"},
+		},
+	}
+
+	_, err := c.Prepare(raws...)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"nl-ams1"}, c.CloneZones)
+}
+
+func TestConfig_Prepare_StorageTitles(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username": "testuser",
+		"password": "testpass",
+		"zone":     "fi-hel1",
+		"storage": []map[string]interface{}{
+			{"size": 10},
+			{"size": 10},
+			{"size": 10, "title": "my-data"},
+			{"size": 10, "title_prefix": "my-prefix"},
+		},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 4)
+	assert.Equal(t, "packer-build-disk1", c.Storage[0].TitlePrefix)
+	assert.Equal(t, "packer-build-disk2", c.Storage[1].TitlePrefix)
+	assert.Equal(t, "my-data", c.Storage[2].Title)
+	assert.Empty(t, c.Storage[2].TitlePrefix)
+	assert.Equal(t, "my-prefix", c.Storage[3].TitlePrefix)
+	assert.Empty(t, c.TemplatePrefix)
+
+	// the suffix is only omitted when a single storage is defined
+	c = &upcloud.Config{}
+	_, err = c.Prepare(map[string]interface{}{
+		"username": "testuser",
+		"password": "testpass",
+		"zone":     "fi-hel1",
+		"storage":  []map[string]interface{}{{"size": 10}},
+	})
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 1)
+	assert.Equal(t, "packer-build", c.Storage[0].TitlePrefix)
+}
+
+func TestConfig_Prepare_StorageTitleValidation(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		block          map[string]interface{}
+		errorSubstring string
+	}{
+		{
+			name:           "title and title_prefix",
+			block:          map[string]interface{}{"title": "a", "title_prefix": "b"},
+			errorSubstring: "storage 1: you can either use 'title_prefix' or 'title'",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			block := map[string]interface{}{"size": 10}
+			for k, v := range tt.block {
+				block[k] = v
+			}
+
+			c := &upcloud.Config{}
+			_, err := c.Prepare(map[string]interface{}{
+				"username": "testuser",
+				"password": "testpass",
+				"zone":     "fi-hel1",
+				"storage":  []map[string]interface{}{{"size": 10}, block},
+			})
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.errorSubstring)
+		})
+	}
+}
+
+func TestConfig_Prepare_LegacyTemplateTitleBecomesTheFirstStorageTitle(t *testing.T) {
+	t.Parallel()
+	prepare := func(option, value string) *upcloud.Config {
+		c := &upcloud.Config{}
+		_, err := c.Prepare(map[string]interface{}{
+			"username":     "testuser",
+			"password":     "testpass",
+			"zone":         "fi-hel1",
+			"storage_uuid": "01000000-0000-4000-8000-000030060200",
+			option:         value,
+		})
+		require.NoError(t, err)
+		require.Len(t, c.Storage, 1)
+		return c
+	}
+
+	c := prepare("template_name", "my-template")
+	assert.Equal(t, "my-template", c.Storage[0].Title)
+	assert.Empty(t, c.Storage[0].TitlePrefix)
+
+	c = prepare("template_prefix", "my-prefix")
+	assert.Empty(t, c.Storage[0].Title)
+	assert.Equal(t, "my-prefix", c.Storage[0].TitlePrefix)
+
+	c = &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username":     "testuser",
+		"password":     "testpass",
+		"zone":         "fi-hel1",
+		"storage_uuid": "01000000-0000-4000-8000-000030060200",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "custom-image", c.Storage[0].TitlePrefix)
+}
+
+func TestConfig_Prepare_StorageLabels(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username": "testuser",
+		"password": "testpass",
+		"zone":     "fi-hel1",
+		"storage": []map[string]interface{}{
+			{"size": 10, "labels": map[string]string{"environment": "test"}},
+			{"size": 10},
+		},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 2)
+	assert.Equal(t, map[string]string{"environment": "test"}, c.Storage[0].Labels)
+	assert.Empty(t, c.Storage[1].Labels)
+}
+
+func TestConfig_Prepare_LegacyTemplateLabelsBecomeTheFirstStorageLabels(t *testing.T) {
+	t.Parallel()
+	c := &upcloud.Config{}
+	_, err := c.Prepare(map[string]interface{}{
+		"username":        "testuser",
+		"password":        "testpass",
+		"zone":            "fi-hel1",
+		"storage_uuid":    "01000000-0000-4000-8000-000030060200",
+		"template_labels": map[string]string{"environment": "test"},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, c.Storage, 1)
+	assert.Equal(t, map[string]string{"environment": "test"}, c.Storage[0].Labels)
 }

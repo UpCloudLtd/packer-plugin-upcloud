@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/packer-plugin-sdk/acctest"
 
 	"github.com/UpCloudLtd/packer-plugin-upcloud/internal/driver"
+	"github.com/UpCloudLtd/upcloud-go-api/v8/upcloud"
 
 	_ "embed"
 )
@@ -120,6 +121,12 @@ var testBuilderStorageNameHcl string
 //go:embed test-fixtures/hcl2/labels.pkr.hcl
 var testBuilderLabelsHcl string
 
+//go:embed test-fixtures/hcl2/storage.pkr.hcl
+var testBuilderStorageHcl string
+
+//go:embed test-fixtures/hcl2/storage_artifact.pkr.hcl
+var testBuilderStorageArtifactHcl string
+
 //go:embed test-fixtures/hcl2/network_interfaces.pkr.hcl
 var testBuilderNetworkInterfacesHcl string
 
@@ -213,6 +220,79 @@ func TestBuilderAcc_labels_hcl(t *testing.T) {
 	acctest.TestPlugin(t, testCase)
 }
 
+func TestBuilderAcc_storage_hcl(t *testing.T) {
+	t.Parallel()
+	testAccPreCheck(t)
+	testCase := &acctest.PluginTestCase{
+		Name:     t.Name(),
+		Template: testBuilderStorageHcl,
+		Check: func(buildCommand *exec.Cmd, logfile string) error {
+			err := checkTestResult(t)(buildCommand, logfile)
+			if err != nil {
+				return err
+			}
+
+			uuids, err := getUuidsFromLog(t, logfile)
+			if err != nil {
+				return err
+			}
+			// one template per disk of the builder server
+			if len(uuids) != 2 {
+				return fmt.Errorf("expected 2 created templates, got %d: %v", len(uuids), uuids)
+			}
+			return nil
+		},
+		Teardown: teardown(t, t.Name()),
+	}
+	acctest.TestPlugin(t, testCase)
+}
+
+func TestBuilderAcc_storage_artifact_hcl(t *testing.T) {
+	t.Parallel()
+	testAccPreCheck(t)
+	testCase := &acctest.PluginTestCase{
+		Name:     t.Name(),
+		Template: testBuilderStorageArtifactHcl,
+		Check: func(buildCommand *exec.Cmd, logfile string) error {
+			err := checkTestResult(t)(buildCommand, logfile)
+			if err != nil {
+				return err
+			}
+
+			uuids, err := getUuidsFromLog(t, logfile)
+			if err != nil {
+				return err
+			}
+
+			creds, _ := driver.CredentialsFromEnv("", "", "")
+			drv := driver.NewDriver(&driver.DriverConfig{
+				Username: creds.Username,
+				Password: creds.Password,
+				Token:    creds.Token,
+				Timeout:  defaultTestTimeout,
+			})
+
+			// the first disk produces a template and the second one a regular storage
+			if len(uuids) != 2 {
+				return fmt.Errorf("expected 2 artifacts, got %d: %v", len(uuids), uuids)
+			}
+			wantTypes := []string{upcloud.StorageTypeTemplate, upcloud.StorageTypeNormal}
+			for i, uuid := range uuids {
+				storage, err := drv.GetStorage(context.Background(), uuid, "")
+				if err != nil {
+					return fmt.Errorf("failed to get storage %s: %w", uuid, err)
+				}
+				if storage.Type != wantTypes[i] {
+					return fmt.Errorf("expected storage %s to be of type %q, got: %q", uuid, wantTypes[i], storage.Type)
+				}
+			}
+			return nil
+		},
+		Teardown: teardown(t, t.Name()),
+	}
+	acctest.TestPlugin(t, testCase)
+}
+
 func TestBuilderAcc_network_interfaces_hcl(t *testing.T) {
 	t.Parallel()
 	testAccPreCheck(t)
@@ -279,8 +359,10 @@ func checkTestResult(t *testing.T) func(*exec.Cmd, string) error {
 	}
 }
 
-var re = regexp.MustCompile(`"Storage template created, UUID: (.*?)"`)
+var re = regexp.MustCompile(`Storage (?:template )?created, UUID: ([^;"]*)`)
 
+// getUuidsFromLog returns the UUIDs listed by the last artifact description in the log. The
+// description lists the templates before the regular storages, when the build produced both.
 func getUuidsFromLog(t *testing.T, logfile string) ([]string, error) {
 	t.Helper()
 
@@ -289,19 +371,21 @@ func getUuidsFromLog(t *testing.T, logfile string) ([]string, error) {
 		return nil, err
 	}
 
-	var match string
-	ms := re.FindAllStringSubmatch(log, -1)
-	for _, m := range ms {
-		match = m[1]
+	var matches [][]string
+	for _, line := range strings.Split(log, "\n") {
+		if ms := re.FindAllStringSubmatch(line, -1); len(ms) > 0 {
+			matches = ms
+		}
 	}
-	if match == "" {
+	if len(matches) == 0 {
 		return nil, errors.New("Created template UUIDs not found in the log")
 	}
 
 	uuid := []string{}
-	for _, item := range strings.Split(match, ",") {
-		item = strings.TrimSpace(item)
-		uuid = append(uuid, item)
+	for _, m := range matches {
+		for _, item := range strings.Split(m[1], ",") {
+			uuid = append(uuid, strings.TrimSpace(item))
+		}
 	}
 	return uuid, nil
 }

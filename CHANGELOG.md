@@ -5,6 +5,27 @@ See updating [Changelog example here](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### Added
+
+- `storage` block to builder configuration, one per disk to create or clone onto the builder
+  server, so that multi-disk servers can be built. Omit `uuid` to create an empty storage. An
+  artifact is created for every disk of the builder server, so multi-disk builds produce one
+  artifact per disk. The block has the following options for configuring the artifact:
+  - `artifact` to produce a storage template (`template`, default), a detached regular storage
+    (`storage`) or nothing (`none`).
+  - `title` and `title_prefix` to set the title of the artifact.
+  - `labels` to add labels to the artifact, be it a template or a storage.
+
+  The `storage_uuid`, `storage_name`, `storage_size`, `storage_tier`, `template_name`,
+  `template_prefix` and `template_labels` options keep working and describe the single storage, but
+  they cannot be combined with `storage` blocks.
+
+### Deprecated
+
+- `storage_uuid`, `storage_name`, `storage_size`, `storage_tier`, `template_name`,
+  `template_prefix` and `template_labels` builder options, superseded by the `storage` block. They
+  are still honoured as the description of the single storage when no `storage` block is given.
+
 ## [1.11.2] - 2026-12-04
 
 ### Fixed

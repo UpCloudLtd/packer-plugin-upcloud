@@ -11,10 +11,6 @@ The upcloud builder is used to generate storage templates on UpCloud.
 
 - `zone` (string) - The zone in which the server and template should be created (e.g. nl-ams1).
 
-- `storage_uuid` (string) - The UUID of the storage you want to use as a template when creating the server.
-  
-  Optionally use `storage_name` parameter to find matching storage
-
 <!-- End of code generated from the comments of the Config struct in builder/upcloud/config.go; -->
 
 
@@ -38,32 +34,65 @@ The upcloud builder is used to generate storage templates on UpCloud.
 
 - `server_plan` (string) - Server plan to use for the builder server. Defaults to `1xCPU-2GB`.
 
+- `storage_uuid` (string) - The UUID of the storage you want to use as a template when creating the server.
+  
+  Optionally use `storage_name` parameter to find matching storage.
+  
+  Deprecated: use a `storage` block instead. Cannot be used together with `storage` blocks.
+
 - `storage_name` (string) - The name of the storage that will be used to find the first matching storage in the list of existing templates.
   
   Note that `storage_uuid` parameter has higher priority. You should use either `storage_uuid` or `storage_name` for not strict matching (e.g "ubuntu server 24.04").
+  
+  Deprecated: use a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_prefix` (string) - The prefix to use for the generated template title. Defaults to `custom-image`.
   You can use this option to easily differentiate between different templates.
+  
+  Deprecated: use the `title_prefix` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_name` (string) - Similarly to `template_prefix`, but this will allow you to set the full template name and not just the prefix.
   Defaults to an empty string, meaning the name will be the storage title.
   You can use this option to easily differentiate between different templates.
   It cannot be used in conjunction with the prefix setting.
+  
+  Deprecated: use the `title` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `template_labels` (map[string]string) - Labels to configure for the template.
+  
+  Deprecated: use the `labels` option of a `storage` block instead. Cannot be used together with `storage` blocks.
 
 - `storage_size` (int) - The storage size in gigabytes. Defaults to `25`.
   Changing this value is useful if you aim to build a template for larger server configurations where the preconfigured server disk is larger than 25 GB.
   The operating system disk can also be later extended if needed. Note that Windows templates require large storage size, than default 25 Gb.
+  
+  Deprecated: use the `size` option of a `storage` block instead.
 
 - `storage_tier` (string) - The storage tier to use. Available options are `maxiops`, `archive`, and `standard`. Defaults to `maxiops`.
   For most production workloads, MaxIOPS is recommended for best performance.
+  
+  Deprecated: use the `tier` option of a `storage` block instead.
+
+- `storage` ([]Storage) - The storages to create or clone onto the builder server, one `storage` block per disk.
+  Disks are attached in the order given, so the first block is the disk the server boots
+  from. An empty boot disk has no operating system and cannot normally be used to connect
+  to the server.
+  
+  An artifact is created for every disk of the builder server, so this also controls how
+  many artifacts the build produces. Use several blocks to build artifacts for a
+  multi-disk server, e.g. one whose data volume lives on a separate disk.
+  
+  When omitted, the deprecated `storage_uuid`/`storage_name`, `storage_size`, `storage_tier`,
+  `template_name`, `template_prefix` and `template_labels` options describe the single storage to clone. They
+  cannot be combined with `storage` blocks.
 
 - `state_timeout_duration` (duration string | ex: "1h5m2s") - The amount of time to wait for resource state changes. Defaults to `20m`.
 
 - `boot_wait` (duration string | ex: "1h5m2s") - The amount of time to wait after booting the server. Defaults to '0s'
 
-- `clone_zones` ([]string) - The array of extra zones (locations) where created templates should be cloned.
+- `clone_zones` ([]string) - The array of extra zones (locations) where created templates should be cloned. Only applies
+  to the storages with the `template` artifact.
+  
   Note that default `state_timeout_duration` is not enough for cloning, better to increase a value depending on storage size.
 
 - `network_interfaces` ([]NetworkInterface) - The array of network interfaces to request during the creation of the server for building the packer image.
@@ -73,6 +102,40 @@ The upcloud builder is used to generate storage templates on UpCloud.
 - `ssh_public_key_path` (string) - Path to SSH Public Key that will be used for provisioning.
 
 <!-- End of code generated from the comments of the Config struct in builder/upcloud/config.go; -->
+
+
+#### Storage object (Storage)
+
+<!-- Code generated from the comments of the Storage struct in builder/upcloud/config.go; DO NOT EDIT MANUALLY -->
+
+- `uuid` (string) - The UUID of the storage you want to clone. Omit it to create an empty storage.
+
+- `size` (int) - The storage size in gigabytes. Required for an empty storage; otherwise defaults to
+  the size of the source storage. A cloned storage can only be grown, never shrunk.
+
+- `tier` (string) - The storage tier to use. Available options are `maxiops`, `archive`, and `standard`.
+  Defaults to `maxiops`.
+
+- `title` (string) - The title to give the artifact created out of this disk. It cannot be used in conjunction
+  with `title_prefix`.
+
+- `title_prefix` (string) - The prefix to use for the title of the artifact created out of this disk. The title will be
+  the prefix followed by a timestamp. Defaults to `packer-build` when a single storage is defined,
+  and to `packer-build-diskN` otherwise, where `N` is the position of the storage.
+  You can use this option to easily differentiate between different artifacts.
+
+- `labels` (map[string]string) - Labels to configure for the artifact created out of this disk, be it a template or a
+  storage.
+
+- `artifact` (string) - What the build produces out of this disk of the builder server. Available options are
+  `template`, `storage` and `none`. Defaults to `template`.
+  
+  A `template` is a storage of type template, ready to be used as the source of a new
+  server. A `storage` is a detached regular storage, which is not usable as a server
+  template directly, but can be cloned into any zone. With `none`, nothing is created out
+  of the disk, so at least one of the disks must have another artifact.
+
+<!-- End of code generated from the comments of the Storage struct in builder/upcloud/config.go; -->
 
 
 #### Network Interfaces object (NetworkInterface)
@@ -373,6 +436,123 @@ build {
       "apt-get update",
       "apt-get upgrade -y",
       "echo '${file(var.ssh_public_key)}' | tee /root/.ssh/authorized_keys",
+    ]
+  }
+}
+
+```
+
+#### Storage artifacts instead of templates
+By default the build produces a storage template of every disk. Setting `artifact = "storage"` in
+a `storage` block produces a detached regular storage of that disk instead. Unlike a template,
+which can only be cloned inside the zone it was created in, a regular storage can be cloned into
+any zone, which makes it a fit for a single set of artifacts that has to serve servers in several
+zones. `clone_zones` only applies to the disks that produce templates.
+```hcl
+packer {
+  required_plugins {
+    upcloud = {
+      version = ">=v1.0.0"
+      source  = "github.com/UpCloudLtd/upcloud"
+    }
+  }
+}
+
+variable "username" {
+  type        = string
+  description = "UpCloud API username"
+  default     = "${env("UPCLOUD_USERNAME")}"
+}
+
+variable "password" {
+  type        = string
+  description = "UpCloud API password"
+  default     = "${env("UPCLOUD_PASSWORD")}"
+  sensitive   = true
+}
+
+source "upcloud" "test" {
+  username = "${var.username}"
+  password = "${var.password}"
+  zone     = "uk-lon1"
+
+  # Produce a detached regular storage instead of a template, so that the same artifact can be
+  # cloned into servers in any zone.
+  storage {
+    uuid         = "01000000-0000-4000-8000-000030060200"
+    title_prefix = "ubuntu-multizone"
+    artifact     = "storage"
+  }
+}
+
+build {
+  sources = ["source.upcloud.test"]
+
+  provisioner "shell" {
+    inline = [
+      "apt-get update",
+      "apt-get upgrade -y",
+    ]
+  }
+}
+
+```
+
+#### Multiple storage devices
+This template uses one `storage` block per disk to attach a second, empty disk to the builder
+server. Omit `uuid` and specify `size` to create an empty disk rather than clone an existing one.
+By default a template is created for every disk, so the build produces one template per disk; use
+the `artifact` option of a `storage` block to change that. Use the `title` or `title_prefix` option
+to set the title of the artifact.
+```hcl
+packer {
+  required_plugins {
+    upcloud = {
+      version = ">=v1.0.0"
+      source  = "github.com/UpCloudLtd/upcloud"
+    }
+  }
+}
+
+variable "username" {
+  type        = string
+  description = "UpCloud API username"
+  default     = "${env("UPCLOUD_USERNAME")}"
+}
+
+variable "password" {
+  type        = string
+  description = "UpCloud API password"
+  default     = "${env("UPCLOUD_PASSWORD")}"
+  sensitive   = true
+}
+
+source "upcloud" "test" {
+  username = "${var.username}"
+  password = "${var.password}"
+  zone     = "nl-ams1"
+
+  # The server boots from the first storage. The build produces a template of it, titled
+  # "multi-disk-server-<timestamp>".
+  storage {
+    uuid         = "01000000-0000-4000-8000-000000000000"
+    size         = 25
+    title_prefix = "multi-disk-server"
+  }
+
+  # A second, empty 50 GB disk. A template titled "multi-disk-server-data" is created of it, too.
+  storage {
+    size  = 50
+    title = "multi-disk-server-data"
+  }
+}
+
+build {
+  sources = ["source.upcloud.test"]
+
+  provisioner "shell" {
+    inline = [
+      "lsblk",
     ]
   }
 }
