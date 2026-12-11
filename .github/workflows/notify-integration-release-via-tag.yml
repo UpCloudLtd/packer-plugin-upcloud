@@ -10,8 +10,6 @@ permissions:
 jobs:
   strip-version:
     runs-on: ubuntu-latest
-    permissions:
-      actions: read
     outputs:
       packer-version: ${{ steps.strip.outputs.packer-version }}
     steps:
